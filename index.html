@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Orrery · An Agentic Knowledge Flywheel for Science</title>
+    <meta name="description" content="Orrery — An Agentic Knowledge Flywheel for Science. Curated, quote-anchored knowledge bases built from scientific literature; every statement traceable to its source." />
+    <meta name="theme-color" content="#f6f7f9" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Orrery" />
+    <meta property="og:description" content="An Agentic Knowledge Flywheel for Science. Curated, quote-anchored knowledge bases built from scientific literature. Pick a domain to explore." />
+    <link rel="stylesheet" href="./style.css" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%AA%90%3C/text%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">🪐</span>
+        <span class="brand-name">Orrery</span>
+      </div>
+      <button class="theme-toggle" id="theme-toggle" title="Toggle theme">◑</button>
+    </header>
+    <main class="view">
+      <h1>Orrery</h1>
+      <p class="tagline">An Agentic Knowledge Flywheel for Science</p>
+      <p class="lead">Curated, quote-anchored knowledge bases built from a body of
+        scientific literature — every statement traces back to a verbatim quote in
+        a source paper. Pick a domain to explore.</p>
+      <p class="all-link"><a href="./all/">Search all domains →</a></p>
+      <div class="grid domain-cards" id="domains">
+        <div class="empty">Loading domains…</div>
+      </div>
+    </main>
+    <script type="module">
+      import { loadDomains, fmt } from "./data.js";
+
+      // Theme toggle — inlined so the landing needs none of the dashboard engine.
+      const rootEl = document.documentElement;
+      try {
+        const saved = localStorage.getItem("skb-theme");
+        if (saved) rootEl.dataset.theme = saved;
+      } catch {}
+      document.getElementById("theme-toggle").addEventListener("click", () => {
+        const next = rootEl.dataset.theme === "light" ? "dark" : "light";
+        rootEl.dataset.theme = next;
+        try { localStorage.setItem("skb-theme", next); } catch {}
+      });
+
+      const esc = (s) =>
+        String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+      const wrap = document.getElementById("domains");
+      // One card per domain, sorted by title. A domain with "hidden": true
+      // ([dashboard].hidden) gets no card.
+      const card = (href, d) => `
+            <a class="card domain-card" href="${href}">
+              <div class="domain-card-title">${esc(d.title || d.name)}</div>
+              ${d.description ? `<div class="domain-card-desc muted">${esc(d.description)}</div>` : ""}
+              ${d.stats ? `<div class="domain-card-stats muted mono">${fmt(d.stats.papers)} papers · ${fmt(d.stats.claims)} claims · ${fmt(d.stats.edges)} edges</div>` : ""}
+              <div class="domain-card-go muted">Explore →</div>
+            </a>`;
+      try {
+        const domains = await loadDomains();
+        const title = (d) => String(d.title || d.name);
+        const cards = domains
+          .filter((d) => !d.hidden)
+          .sort((a, b) => title(a).localeCompare(title(b), "en", { sensitivity: "base" }))
+          .map((d) => card(`./${encodeURIComponent(d.name)}/`, d));
+        wrap.innerHTML = cards.length
+          ? cards.join("")
+          : `<div class="empty">No domains built yet. Run <span class="mono">tools/build_dashboard.py --write</span>.</div>`;
+      } catch (e) {
+        wrap.innerHTML = `<div class="empty">Failed to load domains.</div>`;
+        console.error(e);
+      }
+    </script>
+  </body>
+</html>
