@@ -21,7 +21,7 @@ const BADGE = {
 };
 
 const claimLink = (cid) =>
-  `<a class="mono" href="#/claims?claim=${encodeURIComponent(cid)}">${esc(cid)}</a>`;
+  `<a class="mono idlink" href="#/claims?claim=${encodeURIComponent(cid)}">${esc(cid)}</a>`;
 
 const pct = (share, digits = 2) =>
   typeof share === "number" ? `${(share * 100).toFixed(digits)}%` : "—";
@@ -54,15 +54,15 @@ function hypRow(h) {
   const status = (typeof nov === "string" ? nov : (nov || {}).status) || h.status || "unchecked";
   const [cls, label] = BADGE[status] || BADGE.unchecked;
   return `<li><span class="badge ${cls}">${label}</span>
-    <a href="#/hypotheses?id=${encodeURIComponent(h.hypothesis_id)}">${esc(h.statement)}</a>
-    <span class="mono dim">${esc(h.hypothesis_id)}</span></li>`;
+    <span class="fm-hyp-text"><a class="hyp-link" href="#/hypotheses?id=${encodeURIComponent(h.hypothesis_id)}">${esc(h.statement)}<span class="hyp-go" aria-hidden="true">→</span></a>
+    <span class="mono fm-hyp-id">${esc(h.hypothesis_id)}</span></span></li>`;
 }
 
 function failureRows(fails) {
   return (fails || [])
     .map(
-      (f) => `<li><a class="mono" href="#/failure-modes?id=${encodeURIComponent(f.group_id)}">${esc(f.group_id)}</a>
-        <span class="muted">· ${esc(f.symptom)} · ${fmt(Array.isArray(f.papers) ? f.papers.length : f.papers)} papers</span></li>`,
+      (f) => `<li>${esc(f.symptom)} <span class="muted">· ${fmt(Array.isArray(f.papers) ? f.papers.length : f.papers)} papers</span>
+        <a class="mono idlink" href="#/failure-modes?id=${encodeURIComponent(f.group_id)}">${esc(f.group_id)}</a></li>`,
     )
     .join("");
 }
@@ -94,11 +94,15 @@ function chartSvg(windows, fams, series, width) {
   const y = (v) => m.t + ih - (v / ymax) * ih;
   const idx = new Map(windows.map((wn, i) => [wn, i]));
 
-  const ticks = 4;
+  // A tick count whose step prints exactly, so a label never names a value
+  // its gridline does not sit at (5% / 4 = 1.25% used to print as "1%").
+  const whole = (v) => Math.abs(v - Math.round(v)) < 1e-6;
+  const ticks = [5, 4, 6, 3].find((n) => whole((ymax * 10000) / n)) || 4;
+  const step100 = (ymax * 100) / ticks;
+  const digits = whole(step100) ? 0 : whole(step100 * 10) ? 1 : 2;
   const grid = [];
   for (let k = 0; k <= ticks; k++) {
     const v = (ymax / ticks) * k;
-    const digits = ymax < 0.02 ? 1 : 0;
     grid.push(`<line class="grid${k === 0 ? " base" : ""}" x1="${m.l}" x2="${w - m.r}" y1="${y(v)}" y2="${y(v)}"/>
       <text class="tick" x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${(v * 100).toFixed(digits)}%</text>`);
   }
@@ -256,7 +260,7 @@ function card(s, trends, hyps, hypById, target) {
   const items = [
     ...edges.map(
       (e) => `<li>${esc(e.subject)} <span class="rel mono">${esc(e.relation)}</span> ${esc(e.object)}
-        <span class="dim">— ${claimLink(e.claim_id)}</span></li>`,
+        ${claimLink(e.claim_id)}</li>`,
     ),
     ...(extra.length ? [`<li class="hyp-cites">also: ${extra.map(claimLink).join(" ")}</li>`] : []),
   ];
@@ -278,18 +282,18 @@ function card(s, trends, hyps, hypById, target) {
   return `
     <section class="card fm sh${on ? " target" : ""}" id="sh-${esc(s.shift_id)}">
       <div class="fm-head">
-        <h2>${esc(from)} → ${esc(to)}</h2>
+        <h2>${esc(from)} <span class="fm-sep" aria-hidden="true">→</span> ${esc(to)}</h2>
         <span class="sh-trend">${esc(from)} ${trendBadge(s.from_trend || trends[from])}</span>
         <span class="sh-trend">${esc(to)} ${trendBadge(s.to_trend || trends[to])}</span>
         ${s.hooked ? `<span class="badge badge-gen">hooked</span>` : ""}
-        <span class="muted mono fm-counts">${fmt((s.bridge_claims || []).length)} bridge claims · ${fmt((s.bridge_papers || []).length)} papers</span>
+        <span class="fm-counts">${fmt((s.bridge_claims || []).length)} bridge claims · ${fmt((s.bridge_papers || []).length)} papers</span>
       </div>
-      <div class="mono dim fm-id">${esc(s.shift_id)}</div>
-      ${bridge ? `<div class="fm-sec"><b>Bridge claims.</b><ul>${bridge}</ul></div>` : `<div class="fm-sec muted">No claim in the corpus links ${esc(from)} to ${esc(to)}.</div>`}
-      ${fromF ? `<div class="fm-sec"><b>${esc(from)}'s failures that motivated the move.</b><ul>${fromF}</ul></div>` : ""}
-      ${toF ? `<div class="fm-sec"><b>${esc(to)}'s open problems.</b><ul>${toF}</ul></div>` : ""}
-      ${hyps.length ? `<div class="fm-sec"><b>Hypotheses for this shift.</b><ul class="fm-hyps">${hyps.map(hypRow).join("")}</ul></div>` : ""}
-      ${toH.length ? `<div class="fm-sec"><b>Hypotheses on ${esc(to)}.</b><ul class="fm-hyps">${toH.map(hypRow).join("")}</ul></div>` : ""}
+      <div class="mono fm-id">${esc(s.shift_id)}</div>
+      ${bridge ? `<div class="fm-sec"><h3>Bridge claims</h3><ul class="fm-causes">${bridge}</ul></div>` : `<div class="fm-sec muted">No claim in the corpus links ${esc(from)} to ${esc(to)}.</div>`}
+      ${fromF ? `<div class="fm-sec"><h3>${esc(from)}'s failures that motivated the move</h3><ul class="fm-causes">${fromF}</ul></div>` : ""}
+      ${toF ? `<div class="fm-sec"><h3>${esc(to)}'s open problems</h3><ul class="fm-causes">${toF}</ul></div>` : ""}
+      ${hyps.length ? `<div class="fm-sec"><h3>Hypotheses for this shift</h3><ul class="fm-hyps">${hyps.map(hypRow).join("")}</ul></div>` : ""}
+      ${toH.length ? `<div class="fm-sec"><h3>Hypotheses on ${esc(to)}</h3><ul class="fm-hyps">${toH.map(hypRow).join("")}</ul></div>` : ""}
     </section>`;
 }
 
@@ -298,9 +302,10 @@ export async function render(root, params = {}) {
   const sh = d.shifts;
   if (!sh || !Object.keys(sh.series || {}).length) {
     root.innerHTML = `<h1>Shifts</h1>
-      <p class="lead">This domain has no paradigm-shift data. It is mined from
-      an external arXiv trend feed by <span class="mono">mine_shifts.py</span>,
-      for domains whose <span class="mono">[stages].trends</span> is on.</p>`;
+      <div class="disc-empty"><p class="disc-empty-title">No paradigm-shift data for this domain</p>
+      <p>This domain has no paradigm-shift data. It is mined from
+      an external arXiv trend feed by <code>mine_shifts.py</code>,
+      for domains whose <code>[stages].trends</code> is on.</p></div>`;
     return;
   }
   const trends = sh.trends || {};
@@ -327,11 +332,13 @@ export async function render(root, params = {}) {
 
   root.innerHTML = `
     <h1>Shifts</h1>
-    <p class="lead">Is the field moving from one method family to another? A
-      shift pairs a rising or emerging family with one it moves away from
+    <p class="lead">Is the field moving from one method family to another?
+      The trend is counted outside the corpus, so curation does not shape it.</p>
+    <details class="how"><summary>How to read this</summary>
+      <p>A shift pairs a rising or emerging family with one it moves away from
       (a family that is not growing), and joins them to this corpus: the claims that link them, the first family's failures that
-      motivated the move, and the second family's open problems. The trend is
-      counted outside the corpus, so curation does not shape it.</p>
+      motivated the move, and the second family's open problems.</p>
+      <p>Hover the chart to read each quarter. Hover a legend item to lift its line.</p></details>
     <div class="grid stat-row">
       <div class="card stat"><div class="n">${fmt(s.families ?? fams.length)}</div><div class="k">families</div></div>
       <div class="card stat"><div class="n">${fmt((s.rising || []).length)}</div><div class="k">rising</div></div>
@@ -357,7 +364,7 @@ export async function render(root, params = {}) {
   root.querySelector("#table").innerHTML = tableHtml(chart.windows, chart.fams, chart.byWin);
   root.querySelector("#list").innerHTML =
     all.map((x) => card(x, trends, byHook.get(x.shift_id) || [], hypById, target)).join("") ||
-    `<div class="empty">No rising family has a falling family to shift from.</div>`;
+    `<p class="none">No rising family has a falling family to shift from.</p>`;
   if (target) {
     const el = root.querySelector(`#sh-${CSS.escape(target)}`);
     if (el) el.scrollIntoView({ block: "center" });

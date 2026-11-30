@@ -23,24 +23,28 @@ export async function render(root, params = {}) {
   const domainTitle = (n) => (byName.get(n) || {}).title || n;
 
   root.innerHTML = `
+    <a class="fam-back" href="../">← List of domains</a>
     <h1>All domains</h1>
     <p class="lead">One search over the entities and claims of every domain.
       ${fmt(domains.length)} domains · ${fmt(meta.papers)} papers · ${fmt(meta.claims)} claims.</p>
-    <p><a href="../">List of domains</a></p>
-    <h2>Search</h2>
-    <p class="muted">Type a name or a phrase. Entities are names in two or more papers.
-      Claims come from the supported claims of each domain.</p>
-    <input type="search" id="fam-q" placeholder="Search entities and claims…" value="${esc(params.q || "")}" style="min-width:320px"/>
-    <h3>Entities</h3>
-    <div id="fam-entities" class="muted"></div>
-    <h3>Claims</h3>
-    <div id="fam-claims" class="muted"></div>
+    <div class="fam-search">
+      <label for="fam-q" class="fam-search-label">Search</label>
+      <input type="search" id="fam-q" placeholder="Search entities and claims…" value="${esc(params.q || "")}" autocomplete="off" spellcheck="false"/>
+      <p class="fam-hint">Type a name or a phrase. Entities are names in two or more papers.
+        Claims come from the supported claims of each domain.</p>
+    </div>
+    <h2 class="fam-h">Entities <span class="fam-n" id="fam-entities-n"></span></h2>
+    <div id="fam-entities" class="fam-list"></div>
+    <h2 class="fam-h">Claims <span class="fam-n" id="fam-claims-n"></span></h2>
+    <div id="fam-claims" class="fam-list"></div>
     <div id="fam-more"></div>`;
 
   const qEl = root.querySelector("#fam-q");
   const entEl = root.querySelector("#fam-entities");
   const claimEl = root.querySelector("#fam-claims");
   const moreEl = root.querySelector("#fam-more");
+  const entN = root.querySelector("#fam-entities-n");
+  const claimN = root.querySelector("#fam-claims-n");
   let run = 0; // a newer query supersedes an older one that is still loading
 
   const matchEntities = (q) => {
@@ -49,8 +53,9 @@ export async function render(root, params = {}) {
   };
 
   function renderEntities(hits, total) {
+    entN.textContent = total ? fmt(total) : "";
     if (!hits.length) {
-      entEl.innerHTML = `<div class="empty">No entity matches.</div>`;
+      entEl.innerHTML = `<p class="none">No entity matches.</p>`;
       return;
     }
     entEl.innerHTML =
@@ -60,14 +65,14 @@ export async function render(root, params = {}) {
             .sort()
             .map(
               (m) =>
-                `<a href="${domainHref(m, `#/graph?focus=${enc(e.name)}`)}">${esc(domainTitle(m))}</a> <span class="muted">(${fmt(e.domains[m].papers)})</span>`,
+                `<a class="chip fam-dom" href="${domainHref(m, `#/graph?focus=${enc(e.name)}`)}" title="Open ${esc(e.name)} in the graph of ${esc(domainTitle(m))}">${esc(domainTitle(m))}<span class="fam-dom-n">${fmt(e.domains[m].papers)}</span></a>`,
             )
-            .join(" · ");
-          return `<div class="fam-entity"><strong>${esc(e.name)}</strong> <span class="chip">${esc(e.type)}</span>
-            <span class="muted mono">${fmt(e.papers)} papers</span><div>${links}</div></div>`;
+            .join("");
+          return `<div class="fam-entity"><div class="fam-row"><span class="fam-name">${esc(e.name)}</span> <span class="fam-type">${esc(e.type)}</span>
+            <span class="fam-papers">${fmt(e.papers)} papers</span></div><div class="fam-doms">${links}</div></div>`;
         })
         .join("") +
-      (total > hits.length ? `<div class="muted">First ${hits.length} of ${fmt(total)} matches.</div>` : "");
+      (total > hits.length ? `<p class="fam-note">First ${hits.length} of ${fmt(total)} matches.</p>` : "");
   }
 
   // Domains to search: all of them when there are at most DOMAIN_STEP, else
@@ -100,7 +105,9 @@ export async function render(root, params = {}) {
     const mine = ++run;
     if (q.length < 2) {
       entEl.innerHTML = "";
-      claimEl.innerHTML = `<div class="empty">Type at least two characters.</div>`;
+      entN.textContent = "";
+      claimN.textContent = "";
+      claimEl.innerHTML = `<p class="none">Type at least two characters.</p>`;
       moreEl.innerHTML = "";
       return;
     }
@@ -113,7 +120,8 @@ export async function render(root, params = {}) {
         ? all
         : all.filter((n) => matched.some((e) => e.domains && n in e.domains));
     const rest = all.filter((n) => !picked.includes(n));
-    claimEl.innerHTML = `<div class="empty">Searching ${picked.length} domain(s)…</div>`;
+    claimEl.innerHTML = `<p class="none">Searching ${picked.length} domain(s)…</p>`;
+    claimN.textContent = "";
     moreEl.innerHTML = "";
     let order = picked;
     let pending = rest;
@@ -122,15 +130,17 @@ export async function render(root, params = {}) {
       const res = await searchClaims(q, order, mine);
       if (!res) return;
       const note = `${fmt(res.hits.length)} claim(s)${res.capped ? ` (stopped at ${CLAIM_HITS})` : ""} in ${fmt(res.searched)} domain(s)${res.missing ? `, ${fmt(res.missing)} without a search file` : ""}`;
+      claimN.textContent = res.hits.length ? fmt(res.hits.length) : "";
       claimEl.innerHTML = res.hits.length
-        ? `<div class="muted">${note}</div>` +
+        ? `<p class="fam-note">${note}</p>` +
           res.hits
             .map(
-              (h) => `<div class="fam-claim"><a href="${domainHref(h.domain, `#/claims?claim=${enc(h.id)}`)}">${esc(domainTitle(h.domain))} · ${esc(h.key)}</a>
-                <div>${esc(h.text)}</div></div>`,
+              (h) => `<a class="fam-claim" href="${domainHref(h.domain, `#/claims?claim=${enc(h.id)}`)}">
+                <div class="fam-row"><span class="chip fam-dom">${esc(domainTitle(h.domain))}</span><span class="fam-key mono">${esc(h.key)}</span><span class="fam-open" aria-hidden="true">Open claim →</span></div>
+                <div class="fam-text">${esc(h.text)}</div></a>`,
             )
             .join("")
-        : `<div class="empty">No claim matches. ${note}.</div>`;
+        : `<p class="none">No claim matches. ${note}.</p>`;
       moreEl.innerHTML =
         pending.length && !res.capped
           ? `<button id="fam-more-btn" class="btn">Load more (${fmt(pending.length)} domain(s) not searched)</button>`
@@ -140,7 +150,7 @@ export async function render(root, params = {}) {
         btn.addEventListener("click", () => {
           order = [...order, ...pending.slice(0, DOMAIN_STEP)];
           pending = pending.slice(DOMAIN_STEP);
-          claimEl.innerHTML = `<div class="empty">Searching ${order.length} domain(s)…</div>`;
+          claimEl.innerHTML = `<p class="none">Searching ${order.length} domain(s)…</p>`;
           show();
         });
     };
@@ -153,5 +163,5 @@ export async function render(root, params = {}) {
     timer = setTimeout(update, 200);
   });
   if (qEl.value) update();
-  else claimEl.innerHTML = `<div class="empty">Type at least two characters.</div>`;
+  else claimEl.innerHTML = `<p class="none">Type at least two characters.</p>`;
 }

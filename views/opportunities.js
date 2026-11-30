@@ -19,7 +19,7 @@ const BADGE = {
 };
 
 const claimLink = (cid) =>
-  `<a class="mono" href="#/claims?claim=${encodeURIComponent(cid)}">${esc(cid)}</a>`;
+  `<a class="mono idlink" href="#/claims?claim=${encodeURIComponent(cid)}">${esc(cid)}</a>`;
 
 const options = (values, all) =>
   [["", all], ...values.map((v) => [v, v])]
@@ -34,17 +34,17 @@ function benchChips(counts, limit = 6) {
   if (!entries.length) return "";
   const shown = entries.slice(0, limit);
   const more = entries.length - shown.length;
-  return `<div class="fm-cond"><span class="legend-label">benchmarks</span>
+  return `<div class="fm-cond"><span class="legend-label">benchmarks</span><span class="fm-cond-vals">
     ${shown.map(([v, n]) => `<span class="chip">${esc(v)} <span class="muted">${fmt(n)}</span></span>`).join("")}
-    ${more > 0 ? `<span class="muted">+${fmt(more)} more</span>` : ""}</div>`;
+    ${more > 0 ? `<span class="fm-more">+${fmt(more)} more</span>` : ""}</span></div>`;
 }
 
 function hypRow(h) {
   const status = (h.novelty || {}).status || "unchecked";
   const [cls, label] = BADGE[status] || BADGE.unchecked;
   return `<li><span class="badge ${cls}">${label}</span>
-    <a href="#/hypotheses?id=${encodeURIComponent(h.hypothesis_id)}">${esc(h.statement)}</a>
-    <span class="mono dim">${esc(h.hypothesis_id)}</span></li>`;
+    <span class="fm-hyp-text"><a class="hyp-link" href="#/hypotheses?id=${encodeURIComponent(h.hypothesis_id)}">${esc(h.statement)}<span class="hyp-go" aria-hidden="true">→</span></a>
+    <span class="mono fm-hyp-id">${esc(h.hypothesis_id)}</span></span></li>`;
 }
 
 function card(o, hyps, target) {
@@ -52,24 +52,27 @@ function card(o, hyps, target) {
   const sources = (o.source_families || []).map(esc).join(", ");
   const fixClaims = (o.fix_claims || []).map(claimLink).join(" ");
   const causes = (o.stated_causes || [])
-    .map((sc) => `<li>${esc(sc.cause)} <span class="dim">— ${claimLink(sc.claim_id)}</span></li>`)
+    .map((sc) => `<li>${esc(sc.cause)} ${claimLink(sc.claim_id)}</li>`)
     .join("");
   return `
     <section class="card fm op${on ? " target" : ""}" id="op-${esc(o.opportunity_id)}">
       <div class="fm-head">
-        <h2>${esc(o.fix)} → ${esc(o.target_family)}</h2>
+        <h2>${esc(o.fix)} <span class="fm-sep" aria-hidden="true">→</span> ${esc(o.target_family)}</h2>
         <span class="chip">${esc(o.symptom)}</span>
         ${o.hooked ? `<span class="badge badge-gen">hooked</span>` : ""}
-        <span class="muted mono fm-counts">fix year ${o.fix_year_max != null ? esc(o.fix_year_max) : "—"} · ${fmt((o.fix_papers || []).length)} fix papers</span>
+        <span class="fm-counts">fix year ${o.fix_year_max != null ? esc(o.fix_year_max) : "—"} · ${fmt((o.fix_papers || []).length)} fix papers</span>
       </div>
-      <div class="mono dim fm-id">${esc(o.opportunity_id)}</div>
-      <div class="fm-sec hyp-cites">fixes <b>${esc(o.symptom)}</b> in ${sources || "—"}: ${fixClaims}</div>
-      <div class="fm-sec">target group
-        <a class="mono" href="#/failure-modes?id=${encodeURIComponent(o.target_group)}">${esc(o.target_group)}</a>
-        <span class="muted">· ${fmt((o.target_papers || []).length)} papers show ${esc(o.symptom)} in ${esc(o.target_family)}</span></div>
-      ${benchChips(o.benchmarks) ? `<div class="fm-conds">${benchChips(o.benchmarks)}</div>` : ""}
-      ${causes ? `<div class="fm-sec"><b>Stated causes in ${esc(o.target_family)}.</b><ul>${causes}</ul></div>` : ""}
-      ${hyps.length ? `<div class="fm-sec"><b>Hypotheses.</b><ul class="fm-hyps">${hyps.map(hypRow).join("")}</ul></div>` : ""}
+      <div class="mono fm-id">${esc(o.opportunity_id)}</div>
+      <div class="fm-conds">
+        <div class="fm-cond"><span class="legend-label">fix</span><span class="fm-cond-vals">
+          <span>fixes <b>${esc(o.symptom)}</b> in ${sources || "—"}</span><span class="hyp-cites">${fixClaims}</span></span></div>
+        <div class="fm-cond"><span class="legend-label">target group</span><span class="fm-cond-vals">
+          <a class="mono idlink" href="#/failure-modes?id=${encodeURIComponent(o.target_group)}">${esc(o.target_group)}</a>
+          <span class="muted">${fmt((o.target_papers || []).length)} papers show ${esc(o.symptom)} in ${esc(o.target_family)}</span></span></div>
+        ${benchChips(o.benchmarks)}
+      </div>
+      ${causes ? `<div class="fm-sec"><h3>Stated causes in ${esc(o.target_family)}</h3><ul class="fm-causes">${causes}</ul></div>` : ""}
+      ${hyps.length ? `<div class="fm-sec"><h3>Hypotheses</h3><ul class="fm-hyps">${hyps.map(hypRow).join("")}</ul></div>` : ""}
     </section>`;
 }
 
@@ -78,10 +81,11 @@ export async function render(root, params = {}) {
   const op = d.opportunities;
   if (!op || !(op.opportunities || []).length) {
     root.innerHTML = `<h1>Opportunities</h1>
-      <p class="lead">This domain has no fix-transfer opportunities. They are
+      <div class="disc-empty"><p class="disc-empty-title">No fix-transfer opportunities for this domain</p>
+      <p>This domain has no fix-transfer opportunities. They are
       mined from fix records and the failure-mode catalogue by
-      <span class="mono">mine_opportunities.py</span>, for domains whose
-      discovery stage declares one.</p>`;
+      <code>mine_opportunities.py</code>, for domains whose
+      discovery stage declares one.</p></div>`;
     return;
   }
   const byHook = new Map();
@@ -113,16 +117,18 @@ export async function render(root, params = {}) {
     <h1>Opportunities</h1>
     <p class="lead">Fixes that remove a symptom in one method family, paired
       with a failure-mode group where the same symptom shows in another family
-      and no paper reports trying the fix. Pick your family and benchmarks to
+      and no paper reports trying the fix.</p>
+    <details class="how"><summary>How to read this</summary>
+      <p>Pick your family and benchmarks to
       see which fixes from elsewhere you could try. An opportunity is an
-      untested pairing, not evidence that the fix transfers.</p>
+      untested pairing, not evidence that the fix transfers.</p></details>
     <div class="grid stat-row">
       <div class="card stat"><div class="n">${fmt(s.opportunities ?? all.length)}</div><div class="k">opportunities</div></div>
       <div class="card stat"><div class="n">${fmt(s.hooked ?? all.filter((o) => o.hooked).length)}</div><div class="k">hooked</div></div>
       <div class="card stat"><div class="n">${fmt(s.fix_records ?? 0)}</div><div class="k">fix records</div></div>
       <div class="card stat"><div class="n">${fmt([...byHook.values()].reduce((n, xs) => n + xs.length, 0))}</div><div class="k">hypotheses</div></div>
     </div>
-    ${group ? `<p class="muted">Showing opportunities for group <span class="mono">${esc(group)}</span> · <a href="#/opportunities">show all</a></p>` : ""}
+    ${group ? `<p class="op-scope">Showing opportunities for group <span class="mono">${esc(group)}</span> <a href="#/opportunities">Show all</a></p>` : ""}
     <div class="toolbar">
       <select id="family">${options(families, "All target families")}</select>
       <select id="symptom">${options(symptoms, "All symptoms")}</select>
@@ -130,7 +136,7 @@ export async function render(root, params = {}) {
       <datalist id="bench-list">${benchmarks.map((b) => `<option value="${esc(b)}"></option>`).join("")}</datalist>
       <input type="search" id="q" placeholder="Search fix, family, cause, or id…" />
       ${newest != null ? `<label class="op-toggle"><input type="checkbox" id="emerging" /> emerging only (fix evidence ≥ ${newest - 1})</label>` : ""}
-      <span class="muted mono" id="count"></span>
+      <span class="count" id="count"></span>
     </div>
     <div id="list"></div>`;
 
@@ -165,7 +171,7 @@ export async function render(root, params = {}) {
     countEl.textContent = `${fmt(rows.length)} of ${fmt(all.length)}`;
     list.innerHTML =
       rows.map((o) => card(o, byHook.get(o.opportunity_id) || [], target)).join("") ||
-      `<div class="empty">No opportunities match.</div>`;
+      `<p class="none">No opportunities match.</p>`;
   }
 
   const on = (sel, ev, fn) => root.querySelector(sel)?.addEventListener(ev, fn);

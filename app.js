@@ -55,12 +55,26 @@ function parseHash() {
   return { route: r, params };
 }
 
+// The nav scrolls sideways when the tabs do not fit; keep the active one in
+// view. Run again once the web font is in, because it changes tab widths.
+function centerActiveTab() {
+  const a = nav.querySelector("a.active");
+  if (a && nav.scrollWidth > nav.clientWidth)
+    nav.scrollLeft = a.offsetLeft - nav.offsetLeft - (nav.clientWidth - a.offsetWidth) / 2;
+}
+document.fonts?.addEventListener("loadingdone", centerActiveTab);
+
 let token = 0;
 async function route() {
   const { route: r, params } = parseHash();
   const mine = ++token;
-  for (const a of nav.querySelectorAll("a"))
-    a.classList.toggle("active", a.dataset.id === r.id);
+  for (const a of nav.querySelectorAll("a")) {
+    const on = a.dataset.id === r.id;
+    a.classList.toggle("active", on);
+    if (on) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  centerActiveTab();
   // Full-bleed views own their own scrolling (a canvas beside an inspector).
   view.className = ["graph", "matrix", "plots"].includes(r.id) ? "view full" : "view";
   view.innerHTML = `<div class="empty">Loading ${r.label}…</div>`;
@@ -82,6 +96,9 @@ try {
   const saved = localStorage.getItem("skb-theme");
   if (saved) root.dataset.theme = saved;
 } catch {}
+// ?theme=dark|light in the URL wins for this visit (links, screenshots).
+const urlTheme = new URLSearchParams(location.search).get("theme");
+if (urlTheme === "dark" || urlTheme === "light") root.dataset.theme = urlTheme;
 document.getElementById("theme-toggle").addEventListener("click", () => {
   const next = root.dataset.theme === "light" ? "dark" : "light";
   root.dataset.theme = next;
@@ -114,7 +131,11 @@ async function initDomain() {
     ROUTES = ROUTES.filter((r) => !empty.has(r.id));
   }
   const brand = document.getElementById("brand-name");
-  if (brand) brand.textContent = label;
+  if (brand) {
+    brand.textContent = label;
+    // The brand truncates in the one-row topbar; the tooltip keeps the full name.
+    brand.closest(".brand")?.setAttribute("title", `${label} · all domains`);
+  }
   document.title = `${label} · Orrery`;
 }
 

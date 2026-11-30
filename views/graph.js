@@ -1,4 +1,4 @@
-import { load, fmt, makeTypeColor } from "../data.js";
+import { load, fmt, makeTypeColor, readJSON, getDomain, humanize } from "../data.js";
 import {
   mergeEdges, pickMinDegree, DEGREE_STEPS, orderTypes, pickEvidenceNumber, relationLabel, relationStyles,
   capEdges, EDGE_BUDGET_STEPS, DEFAULT_EDGE_BUDGET, nextEdgeBudget,
@@ -53,29 +53,122 @@ const ROW_GAP = 6; // vertical gap between neighbouring circles in a column
 const ROW_MIN_R = 9; // a row is never shorter than the label line, even at r=4
 const ROW_SPREAD_MAX = 40; // extra px per row when a short column is spread to fill the height
 const EDGE_FADE_FROM = 300; // above this many edges, edge opacity scales down (floor 0.15)
-const DENSE_FROM = 600; // above this many edges, hover transitions are off (animating thousands of opacities lags)
+const DENSE_FROM = 600; // above this many edges, the hover dim switches instantly (no fade)
+const HOVER_EDGE_DIM = 0.08; // effective opacity of the edges a hover does not light up
 const SAME_COL_BOW_MAX = 220; // same-column arcs bow left in proportion to their span, up to this many px
-const humanize = (t) => (t || "untyped").replace(/_/g, " ");
 const shortId = (id) => (id.length > LABEL_MAX ? id.slice(0, LABEL_MAX - 1) + "\u2026" : id);
 // Estimated label width at the 11px font (measured: caps/digits ~8px, lowercase ~6.5px).
 const textW = (str) => [...str].reduce((w, ch) => w + (/[a-z]/.test(ch) ? 6.5 : 8), 0);
+
+// The claims of one domain, held by a worker. JSON.parse of the 70 MB
+// claims.json of a big domain took ~1.4 s on the main thread, and the idle
+// prefetch froze every hover in that window. The worker fetches and parses
+// the file itself (with data.js readJSON, so a gzipped file works too), keeps
+// the map, and answers get(ids) with just those claims. One store at a time:
+// a visit to another domain ends the old worker. Without workers (or if one
+// fails to start) the store falls back to load("claims") on the main thread.
+let store = null;
+function claimStore(domain) {
+  if (store && store.domain === domain) return store;
+  if (store && store.worker) store.worker.terminate();
+  const url = new URL(`../data/${domain}/claims.json`, import.meta.url).href;
+  let worker = null;
+  try {
+    const src = `${readJSON.toString()}
+      const ready = fetch(${JSON.stringify(url)}).then((r) => {
+        if (!r.ok) throw new Error("claims.json: HTTP " + r.status);
+        return readJSON(r);
+      }).then((cs) => new Map(cs.map((c) => [c.id, c])));
+      ready.catch(() => {});
+      onmessage = (ev) => ready.then(
+        (m) => postMessage({ n: ev.data.n, claims: ev.data.ids.map((id) => m.get(id) || null) }),
+        (err) => postMessage({ n: ev.data.n, error: String(err) }),
+      );`;
+    const blobUrl = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+    worker = new Worker(blobUrl);
+    URL.revokeObjectURL(blobUrl);
+  } catch {
+    worker = null;
+  }
+  const calls = new Map();
+  let n = 0;
+  let fallback = null;
+  const viaMain = (ids) => {
+    if (!fallback) fallback = load("claims").then((cs) => new Map(cs.map((c) => [c.id, c])));
+    return fallback.then((m) => ids.map((id) => m.get(id) || null));
+  };
+  if (worker) {
+    worker.onmessage = (ev) => {
+      const call = calls.get(ev.data.n);
+      if (!call) return;
+      calls.delete(ev.data.n);
+      // A failed worker fetch (e.g. a 401 behind basic auth) retries on the main thread.
+      if (ev.data.error) viaMain(call.ids).then(call.resolve, call.reject);
+      else call.resolve(ev.data.claims);
+    };
+    // A worker that cannot start (a blocked blob: URL) fails every call over to the main thread.
+    worker.onerror = (ev) => {
+      ev.preventDefault();
+      worker = null;
+      for (const [, call] of calls) viaMain(call.ids).then(call.resolve, call.reject);
+      calls.clear();
+    };
+  }
+  store = {
+    domain,
+    get worker() { return worker; },
+    get(ids) {
+      if (!worker) return viaMain(ids);
+      return new Promise((resolve, reject) => {
+        const k = ++n;
+        calls.set(k, { resolve, reject, ids });
+        worker.postMessage({ n: k, ids });
+      });
+    },
+  };
+  return store;
+}
+
+// A legend shows ONE scrollable row per kind, so 30 entity types and 20
+// relations do not push the canvas half off the screen. The button opens
+// every row to wrap in full; it shows only when a row does not fit.
+// Plots uses the same pattern.
+export function fitLegends(box, btn) {
+  const rows = [...box.querySelectorAll(".legend-scroll")];
+  const check = () => {
+    if (box.classList.contains("open")) return;
+    btn.hidden = !rows.some((r) => r.scrollWidth > r.clientWidth + 1);
+  };
+  btn.addEventListener("click", () => {
+    const open = box.classList.toggle("open");
+    btn.textContent = open ? "Show less" : "Show full legend";
+    btn.setAttribute("aria-expanded", String(open));
+  });
+  check();
+  if (typeof ResizeObserver === "function") new ResizeObserver(check).observe(box);
+}
 
 export async function render(root, params = {}) {
   const [graph, meta] = await Promise.all([load("graph"), load("meta").catch(() => ({}))]);
   // Only a domain whose build wrote modules.json says so in meta, so no other
   // domain fetches a file it does not have.
   const modBundle = meta.modules ? await load("modules").catch(() => null) : null;
-  // claims.json is ~80-90 MB of JSON on the large biology domains: fetch it
-  // once, on demand or when idle, and keep the map here.
-  let claimById = null;
-  let claimsPromise = null;
-  const claimsReady = () => {
-    if (!claimsPromise) {
-      claimsPromise = load("claims").then((cs) => (claimById = new Map(cs.map((c) => [c.id, c]))));
-    }
-    return claimsPromise;
+  // claims.json is ~70-90 MB of JSON on the large biology domains. A worker
+  // (claimStore) fetches and parses it off the main thread, when the browser
+  // is idle; a panel asks it only for the claims it shows, and they are kept
+  // here. claimOf() of a claim not here yet returns {} and notes the id, so
+  // showPanel() can fetch what the panel wanted and draw it again.
+  const claimCache = new Map();
+  let wanted = new Set();
+  const claimOf = (cid) => {
+    if (claimCache.has(cid)) return claimCache.get(cid);
+    wanted.add(cid);
+    return {};
   };
-  const claimOf = (cid) => (claimById && claimById.get(cid)) || {};
+  // True when every claim in `ids` is here; else notes the missing ones.
+  const haveClaims = (ids) => ids.filter((cid) => !claimCache.has(cid) && wanted.add(cid)).length === 0;
+  const fetchClaims = (ids) =>
+    claimStore(getDomain()).get(ids).then((cs) => ids.forEach((cid, i) => claimCache.set(cid, cs[i] || {})));
   const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
   // An organism-qualified canonical (HB@7227) is shown by its display label
   // (HB (Drosophila melanogaster)) when the build exported one; the id stays
@@ -269,21 +362,26 @@ export async function render(root, params = {}) {
   const degLabel = (k) => (k === 1 ? "All nodes" : `Degree ≥ ${k}`);
   const budgetLabel = (b) => (b > 0 ? `≤ ${fmt(b)} edges` : "All edges");
   root.innerHTML = `
-    <div style="padding:16px 24px 0">
+    <div class="canvas-head">
       <div class="toolbar">
         <select id="gf-deg" title="Hide nodes with fewer relations than this">${opts(degSteps.map(String), String(state.deg), (v) => degLabel(+v))}</select>
         <select id="gf-edges" title="Draw at most this many edges: the ones with the most claims">${opts(budgetSteps.map(String), String(state.budget), (v) => budgetLabel(+v))}</select>
-        <select id="gf-type"><option value="">All types</option>${opts(types, state.type)}</select>
-        <select id="gf-rel"><option value="">All relations</option>${opts(relations, state.rel)}</select>
+        <select id="gf-type"><option value="">All types</option>${opts(types, state.type, humanize)}</select>
+        <select id="gf-rel"><option value="">All relations</option>${opts(relations, state.rel, humanize)}</select>
         <select id="gf-layer"><option value="">All layers</option>${opts(layers, state.layer)}</select>
         <input type="search" id="gf-q" placeholder="Filter by entity or relation…" value="${esc(state.q)}" style="min-width:200px"/>
         ${modAll ? `<label class="g-toggle" title="Fold the expression edges to module genes into one edge per gene module"><input type="checkbox" id="gf-modules"${state.modules ? " checked" : ""}/> Gene modules</label>
         <select id="gf-module" title="Fold into every module, or into one"${state.modules ? "" : ' style="display:none"'}><option value="${IMMUNE_PICK}"${state.module === IMMUNE_PICK ? " selected" : ""}>Immune and macrophage modules (${IMMUNE_MODULES.length})</option><option value=""${state.module === "" ? " selected" : ""}>All ${modAll.nodes.length} modules</option>${modAll.nodes.slice().sort((a, b) => a.label.localeCompare(b.label)).map((n) => { const id = n.id.slice("module:".length); return `<option value="${esc(id)}"${id === state.module ? " selected" : ""}>${esc(n.label)} (${fmt(n.degree)})</option>`; }).join("")}</select>` : ""}
         <button class="btn" id="gf-reset">Reset</button>
-        <span class="muted mono" id="g-count"></span>
       </div>
-      <div class="legend" id="g-legend"></div>
-      <div class="legend" id="g-edge-legend"></div>
+      <div class="canvas-stats">
+        <span id="g-count"></span>
+        <button type="button" class="legend-more" id="g-legend-more" hidden aria-expanded="false">Show full legend</button>
+      </div>
+      <div class="canvas-legends" id="g-legends">
+        <div class="legend legend-scroll" id="g-legend"></div>
+        <div class="legend legend-scroll" id="g-edge-legend"></div>
+      </div>
     </div>
     <div class="graph-wrap">
       <div class="graph-scroll" id="graph-canvas"></div>
@@ -307,9 +405,10 @@ export async function render(root, params = {}) {
       .join("");
   for (const chip of root.querySelectorAll("#g-edge-legend .chip-rel")) {
     const rel = chip.getAttribute("data-rel");
-    chip.addEventListener("mouseenter", () => { const svg = canvas.querySelector(".graph-svg"); if (svg) highlightRel(svg, rel); });
-    chip.addEventListener("mouseleave", () => { const svg = canvas.querySelector(".graph-svg"); if (svg) clearHi(svg); });
+    chip.addEventListener("mouseenter", () => setHover(`r:${rel}`));
+    chip.addEventListener("mouseleave", () => setHover(""));
   }
+  fitLegends(root.querySelector("#g-legends"), root.querySelector("#g-legend-more"));
 
   const canvas = root.querySelector("#graph-canvas");
   const panel = root.querySelector("#g-panel");
@@ -374,16 +473,24 @@ export async function render(root, params = {}) {
       const claims = e.weight > 1 ? ` (${e.weight} claims)` : "";
       const quals = qualText(e);
       const qual = quals ? ` — ${esc(quals)}` : "";
-      return `<path class="g-edge" data-i="${idx}" data-s="${esc(e.subject)}" data-o="${esc(e.object)}" data-rel="${esc(e.relation)}" d="M${a.x},${a.y} Q${mx},${my} ${b.x},${b.y}" fill="none" style="--w:${w};${relStroke(e.relation)}"${relDash(e.relation)}><title>${esc(labelOf(e.subject))} ${esc(relLabel(e))} ${esc(labelOf(e.object))}${claims}${qual}</title></path>`;
+      return `<path class="g-edge" data-i="${idx}" d="M${a.x},${a.y} Q${mx},${my} ${b.x},${b.y}" fill="none" style="--w:${w};${relStroke(e.relation)}"${relDash(e.relation)}><title>${esc(labelOf(e.subject))} ${esc(relLabel(e))} ${esc(labelOf(e.object))}${claims}${qual}</title></path>`;
     }).join("");
     const nodeSvg = s.nodes.map((n) => {
       const p = pos[n.id], r = nodeRadius(n.degree);
       return `<g class="g-node" data-id="${esc(n.id)}" tabindex="0" role="button"><title>${esc(labelOf(n.id))} — ${esc(n.type)}, degree ${fmt(n.degree || 0)}</title><circle cx="${p.x}" cy="${p.y}" r="${r}" fill="${typeColor(n.type)}"></circle><text x="${p.x + r + 5}" y="${p.y}" dy="0.35em" text-anchor="start">${esc(shortId(labelOf(n.id)))}</text></g>`;
     }).join("");
     // Dense graphs fade their edges so the canvas is not a solid wall of lines; hover still lifts a node's own edges to full.
-    const alpha = Math.max(0.15, Math.min(0.55, 0.55 * (EDGE_FADE_FROM / s.edges.length))).toFixed(2);
+    const alpha = Math.max(0.15, Math.min(0.55, 0.55 * (EDGE_FADE_FROM / s.edges.length)));
+    // On hover the whole edge layer dims to an effective opacity of HOVER_EDGE_DIM.
+    const dim = Math.min(1, HOVER_EDGE_DIM / alpha);
     const dense = s.edges.length > DENSE_FROM ? " dense" : "";
-    return `<svg class="graph-svg${dense}" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="--edge-alpha:${alpha}">${headers}${edgeSvg}${nodeSvg}</svg>`;
+    // Four layers: every edge, the hovered edges (copies), every node, the
+    // hovered nodes (copies). A hover dims the two base layers with ONE
+    // opacity each (a composited layer, so no repaint of thousands of paths)
+    // and draws copies of the hovered node's edges and neighbours at full
+    // strength. The copied nodes take no pointer events, so the pointer
+    // always stays on the real node under it and the hover cannot flicker.
+    return `<svg class="graph-svg${dense}" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="--edge-alpha:${alpha.toFixed(2)};--edge-dim:${dim.toFixed(2)}">${headers}<g class="g-edges">${edgeSvg}</g><g class="g-hot-edges"></g><g class="g-nodes">${nodeSvg}</g><g class="g-hot-nodes" aria-hidden="true"></g></svg>`;
   }
 
   // Conditions (experiment.system/perturbation/measurement) and numbers
@@ -458,7 +565,7 @@ export async function render(root, params = {}) {
     const ids = e.claim_ids || [e.claim_id];
     const toModule = modAll && isModuleNode(e.object);
     const block = (cid, i) => (toModule ? moduleClaimLine(e, cid) : "") + claimBlock(cid, i + 1, ids.length);
-    const body = (toModule ? moduleEdgeSec(e) + '<hr class="g-rule">' : "") + (claimById
+    const body = (toModule ? moduleEdgeSec(e) + '<hr class="g-rule">' : "") + (haveClaims(ids)
       ? ids.map(block).join('<hr class="g-rule">')
       : `<div class="g-sec muted">Loading the ${ids.length > 1 ? `${fmt(ids.length)} claims` : "claim"} behind this edge…</div>`);
     return `
@@ -472,9 +579,10 @@ export async function render(root, params = {}) {
   let panelToken = 0;
   function showPanel(html) {
     const t = ++panelToken;
+    wanted = new Set();
     panel.innerHTML = html();
-    if (claimById) return;
-    claimsReady().then(
+    if (!wanted.size) return;
+    fetchClaims([...wanted]).then(
       () => { if (t === panelToken) panel.innerHTML = html(); },
       () => { if (t === panelToken) panel.insertAdjacentHTML("beforeend", `<div class="g-sec muted">The claims could not be loaded.</div>`); },
     );
@@ -527,7 +635,7 @@ export async function render(root, params = {}) {
     const isMod = isModuleNode(n.id);
     return `
       <div class="g-panel-head"><span class="dot" style="background:${typeColor(n.type)};width:11px;height:11px;border-radius:50%"></span>
-        <strong>${esc(labelOf(n.id))}</strong> <span class="chip">${esc(isMod ? humanize(n.type) : n.type)}</span>
+        <strong>${esc(labelOf(n.id))}</strong> <span class="chip">${esc(humanize(n.type))}</span>
         <span class="muted" style="font-size:12px">${isMod ? `${fmt(n.degree)} claim edges` : `degree ${fmt(n.degree)}`}</span></div>
       ${isMod ? modulePanelSec(n, incident) : originLine(n)}
       <div class="g-sec"><h4>Relations (${incident.length})</h4><ul class="g-rels">${rels || '<li class="muted">none under filters</li>'}</ul></div>
@@ -550,7 +658,7 @@ export async function render(root, params = {}) {
   }
 
   const panelHint = () =>
-    `<div class="empty">Click a node to focus its neighbourhood, or an edge to see the claim behind it.</div>`;
+    `<div class="inspector-empty"><p class="inspector-empty-title">Nothing selected</p><p>Click a node to focus its neighbourhood, or an edge to see the claim behind it.</p></div>`;
 
   function draw() {
     const s = sub();
@@ -562,7 +670,7 @@ export async function render(root, params = {}) {
       ? `the ${fmt(s.edges.length)} best-supported of ${fmt(s.edgesBefore)} edges · <a href="#" id="g-more">${more > 0 ? `show ${fmt(more)}` : "show every edge"}</a>`
       : `${fmt(s.edges.length)} edges`;
     if (focused) {
-      count.innerHTML = `focused on <strong>${esc(isModuleNode(state.focus) ? labelOf(state.focus) : state.focus)}</strong> ·${fmt(Math.max(0, s.nodes.length - 1))} neighbours${s.truncated ? " (top by degree)" : ""}${s.dropped ? ` · ${edgesText}` : ""} · <a href="#" id="g-clear">back to overview</a>`;
+      count.innerHTML = `focused on <strong>${esc(isModuleNode(state.focus) ? labelOf(state.focus) : state.focus)}</strong> · ${fmt(Math.max(0, s.nodes.length - 1))} neighbours${s.truncated ? " (top by degree)" : ""}${s.dropped ? ` · ${edgesText}` : ""} · <a href="#" id="g-clear">back to overview</a>`;
     } else {
       const scope = cut > 1
         ? `${fmt(s.nodes.length)} of ${fmt(graph.nodes.length)} nodes · ${edgesText} · degree ≥ ${cut} · <a href="#" id="g-all">show all</a>`
@@ -602,30 +710,94 @@ export async function render(root, params = {}) {
     draw();
   }
 
+  // The legend chips call this; wire() points it at the current canvas.
+  let setHover = () => {};
+
   function wire(s) {
     const svg = canvas.querySelector(".graph-svg");
-    // Precompute adjacency once per draw so a hover is O(degree), not a scan of
-    // every edge for every node (O(nodes x edges) — ~1M ops per mouse-move on
-    // an 800-node graph).
-    const adj = new Map();
-    for (const e of s.edges) {
-      if (!adj.has(e.subject)) adj.set(e.subject, new Set());
-      if (!adj.has(e.object)) adj.set(e.object, new Set());
-      adj.get(e.subject).add(e.object);
-      adj.get(e.object).add(e.subject);
+    const hotEdges = svg.querySelector(".g-hot-edges");
+    const hotNodes = svg.querySelector(".g-hot-nodes");
+    // Index the drawn elements once per draw, so a hover touches only the
+    // hovered node's own edges and neighbours: O(degree), never a scan of
+    // every element (that scan cost 54 ms of script per hover on 34k edges).
+    const nodeEl = new Map();
+    for (const g of svg.querySelectorAll(".g-nodes > .g-node")) nodeEl.set(g.getAttribute("data-id"), g);
+    const edgeEl = [...svg.querySelectorAll(".g-edges > .g-edge")];
+    const incident = new Map();
+    const byRel = new Map();
+    s.edges.forEach((e, i) => {
+      push(incident, e.subject, i);
+      if (e.object !== e.subject) push(incident, e.object, i);
+      push(byRel, e.relation, i);
+    });
+    // Draw copies of edges `idx` and of the nodes they touch (plus `also`).
+    function light(idx, also) {
+      const ends = new Set(also);
+      const ef = document.createDocumentFragment();
+      for (const i of idx) {
+        const el = edgeEl[i];
+        if (!el) continue;
+        const c = el.cloneNode(true);
+        c.classList.add("hot");
+        ef.appendChild(c);
+        ends.add(s.edges[i].subject);
+        ends.add(s.edges[i].object);
+      }
+      const nf = document.createDocumentFragment();
+      for (const id of ends) {
+        const g = nodeEl.get(id);
+        if (!g) continue;
+        const c = g.cloneNode(true);
+        c.classList.add("hot");
+        c.removeAttribute("tabindex");
+        c.removeAttribute("role");
+        nf.appendChild(c);
+      }
+      hotEdges.replaceChildren(ef);
+      hotNodes.replaceChildren(nf);
+      svg.classList.add("has-hover");
     }
-    for (const g of svg.querySelectorAll(".g-node")) {
-      const id = g.getAttribute("data-id");
-      g.addEventListener("mouseenter", () => highlight(svg, adj, id));
-      g.addEventListener("mouseleave", () => clearHi(svg));
-      g.addEventListener("click", () => { state.focus = id; syncHash(); draw(); });
-      g.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); state.focus = id; syncHash(); draw(); }
-      });
+    function clear() {
+      svg.classList.remove("has-hover");
+      hotEdges.replaceChildren();
+      hotNodes.replaceChildren();
     }
-    for (const ln of svg.querySelectorAll(".g-edge")) {
-      ln.addEventListener("click", () => { const e = s.edges[+ln.getAttribute("data-i")]; showPanel(() => edgePanel(e)); });
-    }
+    // A hover key: "n:<id>" (a node), "r:<relation>" (a legend chip), or "".
+    // Mouse moves arrive faster than frames; only the last key of a frame is drawn.
+    let shown = "", want = "", frame = 0;
+    const apply = () => {
+      frame = 0;
+      if (want === shown || !svg.isConnected) return;
+      shown = want;
+      if (!want) clear();
+      else if (want.startsWith("n:")) { const id = want.slice(2); light(incident.get(id) || [], [id]); }
+      else light(byRel.get(want.slice(2)) || [], []);
+    };
+    setHover = (key) => {
+      want = key;
+      if (!frame) frame = requestAnimationFrame(apply);
+    };
+    const nodeOf = (ev) => {
+      const g = ev.target.closest && ev.target.closest(".g-node");
+      return g && g.parentNode && g.parentNode.classList.contains("g-nodes") ? g : null;
+    };
+    // One set of listeners on the canvas, not three per node and edge.
+    svg.addEventListener("mouseover", (ev) => {
+      const g = nodeOf(ev);
+      setHover(g ? `n:${g.getAttribute("data-id")}` : "");
+    });
+    svg.addEventListener("mouseleave", () => setHover(""));
+    svg.addEventListener("click", (ev) => {
+      const g = nodeOf(ev);
+      if (g) { state.focus = g.getAttribute("data-id"); syncHash(); draw(); return; }
+      const ln = ev.target.closest(".g-edge");
+      if (ln) { const e = s.edges[+ln.getAttribute("data-i")]; showPanel(() => edgePanel(e)); }
+    });
+    svg.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Enter" && ev.key !== " ") return;
+      const g = nodeOf(ev);
+      if (g) { ev.preventDefault(); state.focus = g.getAttribute("data-id"); syncHash(); draw(); }
+    });
     panel.onclick = (ev) => {
       const btn = ev.target.closest(".g-rel-btn");
       if (btn) { const e = s.edges[+btn.getAttribute("data-i")]; showPanel(() => edgePanel(e)); return; }
@@ -633,32 +805,6 @@ export async function render(root, params = {}) {
       if (gene && nodeById.has(gene.getAttribute("data-focus"))) { state.focus = gene.getAttribute("data-focus"); syncHash(); draw(); }
     };
   }
-
-  function highlight(svg, adj, id) {
-    svg.classList.add("has-hover");
-    for (const ln of svg.querySelectorAll(".g-edge"))
-      ln.classList.toggle("hot", ln.getAttribute("data-s") === id || ln.getAttribute("data-o") === id);
-    const nbrs = adj.get(id);
-    for (const g of svg.querySelectorAll(".g-node")) {
-      const nid = g.getAttribute("data-id");
-      g.classList.toggle("hot", nid === id || (nbrs ? nbrs.has(nid) : false));
-    }
-  }
-  // Legend hover: every edge of one relation, plus the nodes those edges touch.
-  function highlightRel(svg, rel) {
-    svg.classList.add("has-hover");
-    const ends = new Set();
-    for (const ln of svg.querySelectorAll(".g-edge")) {
-      const hit = ln.getAttribute("data-rel") === rel;
-      ln.classList.toggle("hot", hit);
-      if (hit) { ends.add(ln.getAttribute("data-s")); ends.add(ln.getAttribute("data-o")); }
-    }
-    for (const g of svg.querySelectorAll(".g-node")) g.classList.toggle("hot", ends.has(g.getAttribute("data-id")));
-  }
-  const clearHi = (svg) => {
-    svg.classList.remove("has-hover");
-    for (const el of svg.querySelectorAll(".hot")) el.classList.remove("hot");
-  };
 
   function syncHash() {
     const p = new URLSearchParams();
@@ -723,7 +869,7 @@ export async function render(root, params = {}) {
   draw();
   // Fetch the claims when the browser is idle, so the first click on an edge
   // seldom waits; the drawing above did not need them.
-  const prefetch = () => claimsReady().catch(() => {});
+  const prefetch = () => claimStore(getDomain());
   if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(prefetch, { timeout: 3000 });
   else setTimeout(prefetch, 1500);
 }

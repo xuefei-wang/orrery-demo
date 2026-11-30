@@ -167,7 +167,7 @@ export async function render(root, params) {
     <p class="lead">Each card is one finding in mouse macrophages or monocytes (left)
       and the human claims in this corpus that test the same relationship (right).
       Click a status to show only those findings.</p>
-    <details class="tr-help"><summary>How to read this table</summary>
+    <details class="how tr-help"><summary>How to read this table</summary>
       <dl>
         <dt>Confirmed / contradicted</dt><dd>A human claim states the same result, or the opposite result,
           for the same perturbation, stimulus and readout.</dd>
@@ -190,11 +190,11 @@ export async function render(root, params) {
     </details>
     <div class="grid stat-row tr-stats">${STATUSES.filter((s) => counts[s])
       .map(
-        (s) => `<button class="card stat tr-stat" data-status="${esc(s)}" aria-pressed="false">
+        (s) => `<button type="button" class="card stat stat-filter tr-stat" data-status="${esc(s)}" aria-pressed="false">
           <div class="n">${fmt(counts[s])}</div><div class="k">${esc(s)}</div></button>`,
       )
       .join("")}</div>
-    <div class="toolbar">
+    <div class="toolbar tr-toolbar">
       <input type="search" id="tr-q" placeholder="Search claim text, paper title or cite key" value="${esc(params.q || "")}">
       <select id="tr-status">${opt("", "every status", params.status || "")}${STATUSES.filter(
         (s) => counts[s],
@@ -207,10 +207,10 @@ export async function render(root, params) {
       <label class="tr-indep"><input type="checkbox" id="tr-indep"${
         params.independent ? " checked" : ""
       }> another paper's evidence only</label>
-      <span class="muted" id="tr-n"></span>
+      <span class="count" id="tr-n"></span>
     </div>
     <div id="tr-rows"></div>
-    <div class="toolbar"><button id="tr-more">Show more</button></div>`;
+    <div class="toolbar tr-more"><button id="tr-more">Show more</button></div>`;
 
   const q = root.querySelector("#tr-q");
   const st = root.querySelector("#tr-status");
@@ -264,7 +264,7 @@ export async function render(root, params) {
     shown += next.length;
     n.textContent = `${fmt(hits.length)} findings, showing ${fmt(shown)}`;
     more.hidden = shown >= hits.length;
-    if (!hits.length) list.innerHTML = `<div class="empty">No finding matches.</div>`;
+    if (!hits.length) list.innerHTML = `<p class="none">No finding matches.</p>`;
   }
   for (const c of cards)
     c.addEventListener("click", () => {

@@ -21,12 +21,22 @@
       <button class="theme-toggle" id="theme-toggle" title="Toggle theme">◑</button>
     </header>
     <main class="view">
-      <h1>Orrery</h1>
-      <p class="tagline">An Agentic Knowledge Flywheel for Science</p>
-      <p class="lead">Curated, quote-anchored knowledge bases built from a body of
-        scientific literature — every statement traces back to a verbatim quote in
-        a source paper. Pick a domain to explore.</p>
-      <p class="all-link"><a href="./all/">Search all domains →</a></p>
+      <section class="hero">
+        <h1>Orrery</h1>
+        <p class="tagline">An Agentic Knowledge Flywheel for Science</p>
+        <p class="lead">Curated, quote-anchored knowledge bases built from scientific
+          literature. Every statement traces back to a verbatim quote in a source paper.</p>
+        <form class="hero-search" id="hero-search" action="./all/">
+          <input type="search" id="hero-q" placeholder="Search entities and claims in every domain…" aria-label="Search all domains" />
+          <button class="btn" type="submit">Search</button>
+        </form>
+        <p class="all-link muted">or open <a href="./all/">the All-domains search</a></p>
+      </section>
+      <div class="landing-bar">
+        <h2>Domains</h2>
+        <span class="count muted" id="domain-count"></span>
+        <input type="search" id="domain-q" placeholder="Filter domains…" aria-label="Filter domains" />
+      </div>
       <div class="grid domain-cards" id="domains">
         <div class="empty">Loading domains…</div>
       </div>
@@ -40,6 +50,8 @@
         const saved = localStorage.getItem("skb-theme");
         if (saved) rootEl.dataset.theme = saved;
       } catch {}
+      const urlTheme = new URLSearchParams(location.search).get("theme");
+      if (urlTheme === "dark" || urlTheme === "light") rootEl.dataset.theme = urlTheme;
       document.getElementById("theme-toggle").addEventListener("click", () => {
         const next = rootEl.dataset.theme === "light" ? "dark" : "light";
         rootEl.dataset.theme = next;
@@ -51,23 +63,41 @@
       const wrap = document.getElementById("domains");
       // One card per domain, sorted by title. A domain with "hidden": true
       // ([dashboard].hidden) gets no card.
+      const stat = (n, k) => `<span><b>${fmt(n)}</b>${k}</span>`;
       const card = (href, d) => `
-            <a class="card domain-card" href="${href}">
+            <a class="card domain-card" href="${href}" title="${esc(d.description || "")}">
               <div class="domain-card-title">${esc(d.title || d.name)}</div>
               ${d.description ? `<div class="domain-card-desc muted">${esc(d.description)}</div>` : ""}
-              ${d.stats ? `<div class="domain-card-stats muted mono">${fmt(d.stats.papers)} papers · ${fmt(d.stats.claims)} claims · ${fmt(d.stats.edges)} edges</div>` : ""}
-              <div class="domain-card-go muted">Explore →</div>
+              ${d.stats ? `<div class="domain-card-stats">${stat(d.stats.papers, "papers")}${stat(d.stats.claims, "claims")}${stat(d.stats.edges, "edges")}</div>` : ""}
             </a>`;
+      // The hero search opens the All-domains page with the query (views/all.js reads ?q=).
+      document.getElementById("hero-search").addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        const q = document.getElementById("hero-q").value.trim();
+        location.href = q ? `./all/#/search?q=${encodeURIComponent(q)}` : "./all/";
+      });
       try {
         const domains = await loadDomains();
         const title = (d) => String(d.title || d.name);
-        const cards = domains
+        const shown = domains
           .filter((d) => !d.hidden)
-          .sort((a, b) => title(a).localeCompare(title(b), "en", { sensitivity: "base" }))
-          .map((d) => card(`./${encodeURIComponent(d.name)}/`, d));
-        wrap.innerHTML = cards.length
-          ? cards.join("")
-          : `<div class="empty">No domains built yet. Run <span class="mono">tools/build_dashboard.py --write</span>.</div>`;
+          .sort((a, b) => title(a).localeCompare(title(b), "en", { sensitivity: "base" }));
+        const countEl = document.getElementById("domain-count");
+        const qEl = document.getElementById("domain-q");
+        const draw = () => {
+          const q = qEl.value.trim().toLowerCase();
+          const hits = q
+            ? shown.filter((d) => `${title(d)} ${d.name} ${d.description || ""}`.toLowerCase().includes(q))
+            : shown;
+          countEl.textContent = q ? `${hits.length} of ${shown.length}` : `${shown.length}`;
+          wrap.innerHTML = hits.length
+            ? hits.map((d) => card(`./${encodeURIComponent(d.name)}/`, d)).join("")
+            : shown.length
+              ? `<div class="empty">No domain matches “${esc(qEl.value)}”.</div>`
+              : `<div class="empty">No domains built yet. Run <span class="mono">tools/build_dashboard.py --write</span>.</div>`;
+        };
+        qEl.addEventListener("input", draw);
+        draw();
       } catch (e) {
         wrap.innerHTML = `<div class="empty">Failed to load domains.</div>`;
         console.error(e);

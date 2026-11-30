@@ -82,17 +82,28 @@ export const typeColor = (t) =>
     ? UNTYPED_COLOR
     : TYPE_PALETTE[hashStr(t) % TYPE_PALETTE.length];
 
-// Distinct-by-default color function for a KNOWN set of types: assigns palette
-// colors by sorted position so no two types collide until the palette (16) is
-// exhausted. Order-independent — every view that passes the same type set gets
-// the same colors. Past 16 types it falls back to the hash-based typeColor.
+// The color of the i-th type past the palette: golden-angle hue steps with
+// two lightness levels, so each extra type gets its own color.
+const extraColor = (i) =>
+  `hsl(${Math.round((i * 137.508 + 20) % 360)}, 62%, ${i % 2 ? 48 : 64}%)`;
+
+// Human label of a type, relation or layer name ("data_kind" -> "data kind").
+export const humanize = (t) => (t || "untyped").replace(/_/g, " ");
+
+// Distinct color function for a KNOWN set of types: assigns palette colors by
+// sorted position, then generated colors past the palette (16), so no two types
+// of the set share a color. Order-independent — every view that passes the
+// same type set gets the same colors.
 export function makeTypeColor(types) {
   const sorted = [...new Set(types)]
     .filter((t) => t && t !== "untyped")
     .sort();
   const map = new Map();
   sorted.forEach((t, i) => {
-    if (i < TYPE_PALETTE.length) map.set(t, TYPE_PALETTE[i]);
+    map.set(
+      t,
+      i < TYPE_PALETTE.length ? TYPE_PALETTE[i] : extraColor(i - TYPE_PALETTE.length),
+    );
   });
   return (t) =>
     !t || t === "untyped" ? UNTYPED_COLOR : map.get(t) || typeColor(t);

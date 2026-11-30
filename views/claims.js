@@ -32,6 +32,8 @@ const DELIVERY_LABELS = {
   not_stated: "delivery not stated",
 };
 const FAILED = "__failed";
+// A boolean lens bucket (e.g. quantitative: true/false) reads as yes / no.
+const bucketLabel = (b) => (b === true || b === "true" ? "yes" : b === false || b === "false" ? "no" : String(b));
 const readoutLabel = (r) => READOUT_LABELS[r] || (r == null ? "Not classified (failed)" : r);
 
 export async function render(root, params = {}) {
@@ -78,14 +80,16 @@ export async function render(root, params = {}) {
   ];
 
   root.innerHTML = `
-    <h1>Claims <span class="muted" style="font-size:16px">${fmt(claims.length)} across ${fmt(papers.length)} papers</span></h1>
-    <div class="toolbar">
+    <h1>Claims</h1>
+    <p class="lead">${fmt(claims.length)} claims across ${fmt(papers.length)} papers. Each claim shows
+      its quotes from the paper and the verdict of the adjudicator.</p>
+    <div class="toolbar claims-toolbar">
       <input type="search" id="q" placeholder="Search claim text, quote, paper title, or entity…" value="${esc(q)}" />
       <select id="paper"><option value="">All papers</option>${papers
-        .map((p) => `<option${p === paper ? " selected" : ""}>${p}</option>`)
+        .map((p) => `<option${p === paper ? " selected" : ""}>${esc(p)}</option>`)
         .join("")}</select>
       <select id="verdict"><option value="">All verdicts</option>${verdicts
-        .map((v) => `<option>${v}</option>`)
+        .map((v) => `<option>${esc(v)}</option>`)
         .join("")}</select>
       ${
         hasReadouts
@@ -99,7 +103,7 @@ export async function render(root, params = {}) {
           .map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`)
           .join("")}</select>
       </label>
-      <span class="muted mono" id="count"></span>
+      <span class="count" id="count"></span>
     </div>
     <div id="list"></div>
     <div class="pager">
@@ -134,8 +138,8 @@ export async function render(root, params = {}) {
     if (!p) return "";
     const href = p.doi ? `https://doi.org/${p.doi}` : p.url;
     const title = href
-      ? `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(p.title)}</a>`
-      : esc(p.title);
+      ? `<a class="src-title" href="${esc(href)}" target="_blank" rel="noopener" title="Open the paper (new tab)">${esc(p.title)}<span class="ext" aria-hidden="true"> ↗</span></a>`
+      : `<span class="src-title">${esc(p.title)}</span>`;
     const where = [p.journal, p.year].filter(Boolean).join(", ");
     return `<div class="src">${title}${where ? `<span class="muted"> · ${esc(where)}</span>` : ""}${
       p.doi ? ` <span class="doi mono">${esc(p.doi)}</span>` : ""
@@ -148,9 +152,12 @@ export async function render(root, params = {}) {
     const lenses = Object.entries(c.buckets || {})
       .map(
         ([a, b]) =>
-          `<span class="chip lens" style="--ax:${axisColor(a)}"><span class="dot"></span><span class="k">${esc(axisLabel(a))}</span>${esc(b)}</span>`,
+          `<span class="chip lens" style="--ax:${axisColor(a)}"><span class="dot"></span><span class="k">${esc(axisLabel(a))}</span>${esc(bucketLabel(b))}</span>`,
       )
       .join("");
+    // The "quantitative" chip repeats a quantitative lens that says the same.
+    const qLens = (c.buckets || {}).quantitative;
+    const quantShown = qLens === true || qLens === "true";
     const quotes = c.quotes.map(
       (qq, i) =>
         `<blockquote${i >= QUOTES_SHOWN ? ' class="extra"' : ""}><span class="qt">${esc(norm(qq.quote))}</span>${
@@ -195,7 +202,7 @@ export async function render(root, params = {}) {
         <a class="paper mono" href="#" data-paper="${esc(c.paper)}" title="Only this paper">${esc(c.paper)}</a>
         <span class="cid mono">${esc(idx.replace(":", " · "))}</span>
         ${lenses}
-        ${c.quantitative ? `<span class="chip quant" title="Carries a number">quantitative</span>` : ""}
+        ${c.quantitative && !quantShown ? `<span class="chip quant" title="Carries a number">quantitative</span>` : ""}
         ${perturbs}
         ${c.verdict ? `<span class="chip verdict v-${esc(c.verdict)}">${esc(c.verdict)}</span>` : ""}
       </div>
@@ -234,7 +241,7 @@ export async function render(root, params = {}) {
       root.querySelector("#next").disabled = page >= pages - 1;
       list.innerHTML =
         rows.slice(page * PAGE, page * PAGE + PAGE).map(card).join("") ||
-        `<div class="empty">No claims match.</div>`;
+        `<p class="none">No claims match.</p>`;
       // scroll a deep-linked claim into view once
       if (target) {
         const el = root.querySelector(`#claim-${CSS.escape(target)}`);
@@ -269,7 +276,7 @@ export async function render(root, params = {}) {
             <div class="g-body"></div>
           </details>`,
         )
-        .join("") || `<div class="empty">No claims match.</div>`;
+        .join("") || `<p class="none">No claims match.</p>`;
   }
 
   const reset = () => {

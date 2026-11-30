@@ -19,7 +19,7 @@ const BADGE = {
 };
 
 const claimLink = (cid) =>
-  `<a class="mono" href="#/claims?claim=${encodeURIComponent(cid)}">${esc(cid)}</a>`;
+  `<a class="mono idlink" href="#/claims?claim=${encodeURIComponent(cid)}">${esc(cid)}</a>`;
 
 // {value: count} -> chips, most frequent first; `limit` caps long tails.
 function countChips(label, counts, limit = 6) {
@@ -27,9 +27,9 @@ function countChips(label, counts, limit = 6) {
   if (!entries.length) return "";
   const shown = entries.slice(0, limit);
   const more = entries.length - shown.length;
-  return `<div class="fm-cond"><span class="legend-label">${esc(label)}</span>
+  return `<div class="fm-cond"><span class="legend-label">${esc(label)}</span><span class="fm-cond-vals">
     ${shown.map(([v, n]) => `<span class="chip">${esc(v)} <span class="muted">${fmt(n)}</span></span>`).join("")}
-    ${more > 0 ? `<span class="muted">+${fmt(more)} more</span>` : ""}</div>`;
+    ${more > 0 ? `<span class="fm-more">+${fmt(more)} more</span>` : ""}</span></div>`;
 }
 
 function sizeChip(sizes) {
@@ -38,22 +38,22 @@ function sizeChip(sizes) {
   const lo = Math.min(...xs);
   const hi = Math.max(...xs);
   const range = lo === hi ? `${lo}B` : `${lo}B – ${hi}B`;
-  return `<div class="fm-cond"><span class="legend-label">size</span><span class="chip">${esc(range)}</span></div>`;
+  return `<div class="fm-cond"><span class="legend-label">size</span><span class="fm-cond-vals"><span class="chip">${esc(range)}</span></span></div>`;
 }
 
 function hypRow(h) {
   const status = (h.novelty || {}).status || "unchecked";
   const [cls, label] = BADGE[status] || BADGE.unchecked;
   return `<li><span class="badge ${cls}">${label}</span>
-    <a href="#/hypotheses?id=${encodeURIComponent(h.hypothesis_id)}">${esc(h.statement)}</a>
-    <span class="mono dim">${esc(h.hypothesis_id)}</span></li>`;
+    <span class="fm-hyp-text"><a class="hyp-link" href="#/hypotheses?id=${encodeURIComponent(h.hypothesis_id)}">${esc(h.statement)}<span class="hyp-go" aria-hidden="true">→</span></a>
+    <span class="mono fm-hyp-id">${esc(h.hypothesis_id)}</span></span></li>`;
 }
 
 function card(g, hyps, target, nOpps, rising) {
   const c = g.conditions || {};
   const on = g.group_id === target;
   const causes = (g.stated_causes || [])
-    .map((sc) => `<li>${esc(sc.cause)} <span class="dim">— ${claimLink(sc.claim_id)}</span></li>`)
+    .map((sc) => `<li>${esc(sc.cause)} ${claimLink(sc.claim_id)}</li>`)
     .join("");
   const counter = (g.counter_claims || []).map(claimLink).join(" ");
   const conds = conditionRows(c)
@@ -64,19 +64,21 @@ function card(g, hyps, target, nOpps, rising) {
   return `
     <section class="card fm${on ? " target" : ""}" id="fm-${esc(g.group_id)}">
       <div class="fm-head">
-        <h2>${esc(g.method_family)} · ${esc(g.symptom)}</h2>
+        <h2>${esc(g.method_family)} <span class="fm-sep" aria-hidden="true">·</span> ${esc(g.symptom)}</h2>
         ${rising ? `<a class="chip chip-rising" href="#/shifts" title="this family's share of arXiv LLM papers is rising">▲ rising family</a>` : ""}
         ${g.hooked ? `<span class="badge badge-gen">hooked</span>` : ""}
-        <span class="muted mono fm-counts">${fmt((g.claims || []).length)} claims · ${fmt((g.papers || []).length)} papers</span>
+        <span class="fm-counts">${fmt((g.claims || []).length)} claims · ${fmt((g.papers || []).length)} papers</span>
       </div>
-      <div class="mono dim fm-id">${esc(g.group_id)}</div>
+      <div class="mono fm-id">${esc(g.group_id)}</div>
       ${conds ? `<div class="fm-conds">${conds}</div>` : ""}
-      ${causes ? `<div class="fm-sec"><b>Stated causes.</b><ul>${causes}</ul></div>` : ""}
-      ${counter ? `<div class="fm-sec hyp-cites"><b>Did not show under:</b> ${counter}</div>` : ""}
-      ${nOpps ? `<div class="fm-sec"><a href="#/opportunities?group=${encodeURIComponent(g.group_id)}">Transfer opportunities: ${fmt(nOpps)}</a></div>` : ""}
-      ${hyps.length ? `<div class="fm-sec"><b>Hypotheses.</b><ul class="fm-hyps">${hyps.map(hypRow).join("")}</ul></div>` : ""}
-      <details class="fm-claims hyp-cites"><summary class="muted">supporting claims</summary>
-        ${(g.claims || []).map(claimLink).join(" ")}</details>
+      ${causes ? `<div class="fm-sec"><h3>Stated causes</h3><ul class="fm-causes">${causes}</ul></div>` : ""}
+      ${counter ? `<div class="fm-sec"><h3>Did not show under</h3><div class="hyp-cites">${counter}</div></div>` : ""}
+      ${hyps.length ? `<div class="fm-sec"><h3>Hypotheses</h3><ul class="fm-hyps">${hyps.map(hypRow).join("")}</ul></div>` : ""}
+      <div class="fm-foot">
+        <details class="fm-claims"><summary>supporting claims</summary>
+          <div class="hyp-cites">${(g.claims || []).map(claimLink).join(" ")}</div></details>
+        ${nOpps ? `<a class="fm-opps" href="#/opportunities?group=${encodeURIComponent(g.group_id)}">Transfer opportunities: ${fmt(nOpps)} <span aria-hidden="true">→</span></a>` : ""}
+      </div>
     </section>`;
 }
 
@@ -85,9 +87,10 @@ export async function render(root, params = {}) {
   const fm = d.failure_modes;
   if (!fm || !(fm.groups || []).length) {
     root.innerHTML = `<h1>Failure modes</h1>
-      <p class="lead">This domain has no failure-mode catalogue. It is mined
-      from typed result rows by <span class="mono">mine_failure_modes.py</span>,
-      for domains whose discovery stage declares one.</p>`;
+      <div class="disc-empty"><p class="disc-empty-title">No failure-mode catalogue for this domain</p>
+      <p>This domain has no failure-mode catalogue. It is mined
+      from typed result rows by <code>mine_failure_modes.py</code>,
+      for domains whose discovery stage declares one.</p></div>`;
     return;
   }
   const byHook = new Map();
@@ -119,10 +122,11 @@ export async function render(root, params = {}) {
     <h1>Failure modes</h1>
     <p class="lead">Result rows grouped by method family and symptom: the
       conditions each symptom was reported under, the causes the papers
-      state, and the rows from the same family where it did <b>not</b> show.
-      A group reported by at least two papers is <b>hooked</b> and gets a
+      state, and the rows from the same family where it did <b>not</b> show.</p>
+    <details class="how"><summary>How to read this</summary>
+      <p>A group reported by at least two papers is <b>hooked</b> and gets a
       cause hypothesis. The conditions are what the papers state, not a
-      controlled comparison.</p>
+      controlled comparison.</p></details>
     <div class="grid stat-row">
       <div class="card stat"><div class="n">${fmt(s.groups ?? groups.length)}</div><div class="k">groups</div></div>
       <div class="card stat"><div class="n">${fmt(s.hooked ?? groups.filter((g) => g.hooked).length)}</div><div class="k">hooked</div></div>
@@ -131,7 +135,7 @@ export async function render(root, params = {}) {
     </div>
     <div class="toolbar">
       <input type="search" id="q" placeholder="Search family, symptom, cause, or id…" />
-      <span class="muted mono" id="count"></span>
+      <span class="count" id="count"></span>
     </div>
     <div id="list"></div>`;
 
@@ -157,7 +161,7 @@ export async function render(root, params = {}) {
           card(g, byHook.get(g.group_id) || [], target, oppsByGroup.get(g.group_id) || 0, rising(g.method_family)),
         )
         .join("") ||
-      `<div class="empty">No failure modes match.</div>`;
+      `<p class="none">No failure modes match.</p>`;
   }
 
   root.querySelector("#q").addEventListener("input", (e) => {

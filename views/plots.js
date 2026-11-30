@@ -81,35 +81,41 @@ export async function render(root, params = {}) {
       <div class="plots-scroll">
         <h1>Plots</h1>
         <p class="lead">Every point is one number on one adjudicated claim.
-          ${parsed.length} numbers were parsed out of the corpus, ${kinded}
+          Click any point to read the claim behind it.</p>
+        <details class="how"><summary>How to read this</summary>
+          <p>${parsed.length} numbers were parsed out of the corpus, ${kinded}
           of them carry a kind, and ${derived} more values were read out of the
           claims' own system strings. How a point is drawn says where its
           horizontal position came from, and a plot's subtitle says what it left
-          out. Click any point to read the claim behind it.</p>
-        <label class="op-toggle"><input type="checkbox" id="pl-logy" /> log y axis
-          (a y at or below zero is not drawn, and the subtitle counts it)</label>
-        <div class="legend" id="pl-legend"></div>
+          out.</p></details>
+        <div class="toolbar pl-toolbar">
+          <label class="op-toggle"><input type="checkbox" id="pl-logy" /> log y axis
+            <span class="pl-hint">(a y at or below zero is not drawn, and the subtitle counts it)</span></label>
+        </div>
+        <div class="pl-legend" id="pl-legend"></div>
         <div id="pl-sections">${plots.map(sectionFor).join("")}</div>
       </div>
       <aside class="inspector" id="pl-panel">
-        <div class="muted">Select a point to see the claim it comes from.</div>
+        <div class="inspector-empty"><p class="inspector-empty-title">No point selected</p><p>Select a point to see the claim it comes from.</p></div>
       </aside>
     </div>`;
 
+  // One legend row per encoding: colour = family, mark = where x came from,
+  // triangle = a bound on y.
   root.querySelector("#pl-legend").innerHTML =
-    `<span class="legend-label">Family</span>` +
+    `<div class="legend"><span class="legend-label">Family</span>` +
     (families.length
       ? families
           .map((f) => `<span class="chip"><span class="dot" style="background:${famColor(f)}"></span>${esc(f)}</span>`)
           .join("")
       : `<span class="muted">no points yet</span>`) +
-    `<span class="legend-label" style="margin-left:14px">x from</span>` +
+    `</div><div class="legend"><span class="legend-label">x from</span>` +
     `<span class="chip"><span class="dot pl-key-claim"></span>the claim's own number</span>` +
     `<span class="chip"><span class="dot pl-key-system-string"></span>the claim's system string</span>` +
     `<span class="chip"><span class="dot pl-key-system"></span>the system's attribute</span>` +
-    `<span class="legend-label" style="margin-left:14px">y</span>` +
+    `</div><div class="legend"><span class="legend-label">y</span>` +
     `<span class="chip"><span class="pl-key-tri up"></span>a stated lower bound</span>` +
-    `<span class="chip"><span class="pl-key-tri down"></span>a stated upper bound</span>`;
+    `<span class="chip"><span class="pl-key-tri down"></span>a stated upper bound</span></div>`;
 
   function sectionFor({ plot, points, excluded, unit_mismatch }) {
     const head = `<h2>${esc(plot.title)}</h2>`;

@@ -50,48 +50,63 @@ const HOOK_VIEW = {
 };
 const hookHtml = (h) =>
   HOOK_VIEW[h.generator]
-    ? `hook <a class="mono" href="#/${HOOK_VIEW[h.generator]}?id=${encodeURIComponent(h.hook_id)}">${esc(h.hook_id)}</a>`
-    : `hook ${esc(h.hook_id)}`;
+    ? `hook <a class="mono idlink" href="#/${HOOK_VIEW[h.generator]}?id=${encodeURIComponent(h.hook_id)}">${esc(h.hook_id)}</a>`
+    : `hook <span class="mono">${esc(h.hook_id)}</span>`;
+
+// One labelled section of the expanded body; empty text draws nothing.
+const section = (label, text) =>
+  text ? `<section class="hyp-sec"><h3>${label}</h3><p>${esc(text)}</p></section>` : "";
 
 function card(h, target) {
   const nov = h.novelty || {};
   const status = nov.status || "unchecked";
   const [cls, label] = BADGE[status] || BADGE.unchecked;
   const cites = (h.cites || [])
-    .map((c) => `<a class="mono" href="#/claims?claim=${encodeURIComponent(c)}">${esc(c)}</a>`)
-    .join(" ");
+    .map((c) => `<a class="mono idlink" href="#/claims?claim=${encodeURIComponent(c)}">${esc(c)}</a>`)
+    .join("");
   const refs = (nov.citations || [])
     .map(
       (c) => `<li><a href="${citeHref(c)}" target="_blank" rel="noopener">${esc(c.title || c.id)}</a>
-        <span class="mono dim">${esc(c.kind)}:${esc(c.id)} · ${esc(c.role)}</span></li>`,
+        <span class="hyp-ref-meta"><span class="mono">${esc(c.kind)}:${esc(c.id)}</span> · ${esc(c.role)}</span></li>`,
     )
     .join("");
-  const gen = GENERATOR[h.generator]
-    ? `<span class="badge badge-gen">${GENERATOR[h.generator]}</span>`
-    : "";
   const on = h.hypothesis_id === target;
-  const decided = nov.decided_by
-    ? `<span class="mono dim">verdict by ${esc(nov.decided_by)} · ${esc((nov.decided_at || "").slice(0, 10))}</span>`
-    : "";
+  // Secondary facts in one muted line under the statement.
+  const meta = [
+    GENERATOR[h.generator] ? `<span class="hyp-gen">${GENERATOR[h.generator]}</span>` : "",
+    `<span class="mono">${esc(h.hypothesis_id)}</span>`,
+    nov.decided_by
+      ? `<span>verdict by <span class="mono">${esc(nov.decided_by)}</span></span>`
+      : "",
+    nov.decided_by && nov.decided_at ? `<span>${esc(String(nov.decided_at).slice(0, 10))}</span>` : "",
+  ]
+    .filter(Boolean)
+    .join(`<span class="sep" aria-hidden="true">·</span>`);
   // Collapsed by default: the badge + statement is the headline, everything
   // else (mechanism/prediction/test/evidence) opens on click.
   return `
     <details class="card hyp${on ? " target" : ""}" id="hyp-${esc(h.hypothesis_id)}"
       data-status="${esc(status)}"${on ? " open" : ""}>
       <summary>
-        <span class="hyp-badges"><span class="badge ${cls}">${label}</span>${gen}</span>
-        <span class="mono dim">${esc(h.hypothesis_id)}</span>
-        <span class="hyp-statement">${esc(h.statement)}</span>
-        ${decided}
+        <span class="hyp-badges"><span class="badge ${cls}">${label}</span></span>
+        <span class="hyp-main">
+          <span class="hyp-statement">${esc(h.statement)}</span>
+          <span class="hyp-meta">${meta}</span>
+        </span>
       </summary>
       <div class="hyp-body">
-        <p class="mono dim">${hookHtml(h)}</p>
-        <p><b>Mechanism.</b> ${esc(h.mechanism)}</p>
-        <p><b>Prediction.</b> ${esc(h.prediction)}</p>
-        <p><b>Test.</b> ${esc(h.test)}</p>
-        <div class="hyp-cites">evidence: ${cites}</div>
-        ${nov.note ? `<p class="dim"><b>Literature check.</b> ${esc(nov.note)}</p>` : ""}
-        ${refs ? `<ul class="hyp-cites">${refs}</ul>` : ""}
+        <p class="hyp-hook">${hookHtml(h)}</p>
+        ${section("Mechanism", h.mechanism)}
+        ${section("Prediction", h.prediction)}
+        ${section("Test", h.test)}
+        <section class="hyp-sec"><h3>Evidence</h3><div class="hyp-cites">${cites || `<span class="muted">none</span>`}</div></section>
+        ${
+          nov.note || refs
+            ? `<section class="hyp-sec hyp-lit"><h3>Literature check</h3>
+          ${nov.note ? `<p>${esc(nov.note)}</p>` : ""}
+          ${refs ? `<ul class="hyp-refs">${refs}</ul>` : ""}</section>`
+            : ""
+        }
       </div>
     </details>`;
 }
@@ -101,10 +116,11 @@ export async function render(root, params = {}) {
   const s = d.stats || {};
   if (!s.hypotheses) {
     root.innerHTML = `<h1>Hypotheses</h1>
-      <p class="lead">No hypotheses yet for this domain. Enable the discovery
-      stage with <span class="mono">[stages].discovery = true</span> in the
-      domain's <span class="mono">domain.toml</span>, then run
-      <span class="mono">run_pipeline.py --stage discover --run</span>.</p>`;
+      <div class="disc-empty"><p class="disc-empty-title">No hypotheses yet for this domain</p>
+      <p>Enable the discovery
+      stage with <code>[stages].discovery = true</code> in the
+      domain's <code>domain.toml</code>, then run
+      <code>run_pipeline.py --stage discover --run</code>.</p></div>`;
     return;
   }
   const hyps = [...(d.hypotheses || [])].sort((a, b) => {
@@ -124,13 +140,15 @@ export async function render(root, params = {}) {
   root.innerHTML = `
     <h1>Hypotheses</h1>
     <p class="lead">Explanations synthesised from anomalies this corpus records
-      but does not explain, each grounded in claims from at least two papers.
-      Every verdict below comes from a literature search whose citations were
+      but does not explain, each grounded in claims from at least two papers.</p>
+    <details class="how"><summary>How to read this</summary>
+      <p>Every verdict below comes from a literature search whose citations were
       resolved against NCBI, Crossref, DataCite or arXiv; <b>open</b> means one search found no
       prior statement of it, not that none exists. <b>Refuted</b> means a
       source directly tested this specific claim and reported it does not
       hold — check that one before spending time testing it. Anything marked
       <b>novelty not checked</b> is a candidate, not a finding.</p>
+      <p>Click a stat card to filter by that status; click it again to show all.</p></details>
     <div class="grid stat-row" id="stats">
       <button type="button" class="card stat stat-filter" data-status=""><div class="n">${fmt(s.hypotheses)}</div><div class="k">hypotheses</div></button>
       <button type="button" class="card stat stat-filter" data-status="open"><div class="n">${fmt(s.open || 0)}</div><div class="k">open</div></button>
@@ -145,7 +163,7 @@ export async function render(root, params = {}) {
       ${hasGenerators ? `<select id="generator">${GENERATOR_OPTIONS.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}</select>` : ""}
       <button type="button" class="btn" id="expand-all">Expand all</button>
       <button type="button" class="btn" id="collapse-all">Collapse all</button>
-      <span class="muted mono" id="count"></span>
+      <span class="count" id="count"></span>
     </div>
     <div id="list"></div>`;
 
@@ -170,9 +188,10 @@ export async function render(root, params = {}) {
     const rows = filtered();
     countEl.textContent = `${fmt(rows.length)} of ${fmt(hyps.length)}`;
     list.innerHTML =
-      rows.map((h) => card(h, target)).join("") || `<div class="empty">No hypotheses match.</div>`;
+      rows.map((h) => card(h, target)).join("") || `<p class="none">No hypotheses match.</p>`;
     root.querySelectorAll(".stat-filter").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.status === status);
+      btn.setAttribute("aria-pressed", String(btn.dataset.status === status));
     });
   }
 

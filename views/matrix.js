@@ -94,13 +94,13 @@ export async function render(root, params = {}) {
   };
 
   root.innerHTML = `
-    <div style="padding:16px 24px 0">
+    <div class="canvas-head">
       <div class="toolbar">
         <input type="search" id="mx-q" placeholder="Filter ${esc(config.property_type.replace(/_/g, " "))} columns…" value=""/>
         <button class="btn" id="mx-all"></button>
-        <span class="muted mono" id="mx-count"></span>
       </div>
-      <div class="legend">
+      <div class="canvas-stats"><span id="mx-count"></span></div>
+      <div class="legend matrix-legend">
         <span class="legend-label">Cells</span>
         <span class="chip"><span class="matrix-swatch matrix-swatch-empty"></span>no evidence in this corpus</span>
         <span class="chip"><span class="matrix-swatch" style="background:${heatColor(0.2)}"></span><span class="matrix-swatch" style="background:${heatColor(0.55)}"></span><span class="matrix-swatch" style="background:${heatColor(0.9)}"></span>more evidence</span>
@@ -116,6 +116,21 @@ export async function render(root, params = {}) {
   const panel = root.querySelector("#mx-panel");
   const countEl = root.querySelector("#mx-count");
   const allBtn = root.querySelector("#mx-all");
+  // A hovered cell marks its column head too (the row head marks itself in
+  // CSS), so a reader sees which property the cell is without a tooltip.
+  let hotHead = null;
+  canvas.addEventListener("mouseover", (ev) => {
+    const td = ev.target.closest && ev.target.closest(".matrix td");
+    const th = td ? canvas.querySelectorAll(".matrix thead th")[td.cellIndex] : null;
+    if (th === hotHead) return;
+    if (hotHead) hotHead.classList.remove("matrix-col-hot");
+    hotHead = th;
+    if (th) th.classList.add("matrix-col-hot");
+  });
+  canvas.addEventListener("mouseleave", () => {
+    if (hotHead) hotHead.classList.remove("matrix-col-hot");
+    hotHead = null;
+  });
 
   function rowHead(row) {
     // The unassigned row is a remainder, not a system: it names no one node,
@@ -199,7 +214,7 @@ export async function render(root, params = {}) {
   }
 
   const panelHint = () =>
-    `<div class="empty">Click a cell to read the claims behind it. An outlined cell is a combination this corpus never states.</div>`;
+    `<div class="inspector-empty"><p class="inspector-empty-title">No cell selected</p><p>Click a cell to read the claims behind it. An outlined cell is a combination this corpus never states.</p></div>`;
 
   // The claims behind one cell, strongest evidence first: stated before
   // mentioned, and a findings claim before a context one inside each group.

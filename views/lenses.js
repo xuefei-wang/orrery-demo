@@ -3,11 +3,13 @@ import { load, fmt, makeTypeColor } from "../data.js";
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-const heatColor = (frac) => {
-  // low -> panel-ish, high -> accent. HSL ramp.
-  const l = 62 - frac * 34;
-  return `hsl(${222 - frac * 60}, 70%, ${l}%)`;
+// "perturbation_type" -> "Perturbation type" (as on Claims)
+const axisLabel = (a) => {
+  const t = String(a).replace(/_/g, " ");
+  return t.charAt(0).toUpperCase() + t.slice(1);
 };
+// A boolean bucket (quantitative: true/false) reads as yes / no, as on Claims.
+const bucketLabel = (b) => (b === "true" ? "yes" : b === "false" ? "no" : b);
 
 export async function render(root) {
   const lenses = await load("lenses");
@@ -26,21 +28,22 @@ export async function render(root) {
           const sample = ids
             .slice(0, 3)
             .map((id) => byId.get(id)?.text?.slice(0, 90) || id)
-            .map((t) => `<div class="quote">${esc(t)}…</div>`)
+            .map((t) => `<div class="lens-sample">${esc(t)}…</div>`)
             .join("");
           return `
           <tr>
-            <td style="width:190px"><strong>${esc(b)}</strong></td>
-            <td style="width:90px"><span class="heat" style="background:${heatColor(frac)}">${fmt(ids.length)}</span></td>
-            <td style="width:70px" class="muted">${(frac * 100).toFixed(0)}%</td>
-            <td>${sample}</td>
+            <td class="lens-bucket">${esc(bucketLabel(b))}</td>
+            <td class="lens-n">${fmt(ids.length)}</td>
+            <td class="lens-share"><span class="lens-meter"><span class="bar" style="width:${(frac * 100).toFixed(1)}%"></span></span><span>${(frac * 100).toFixed(0)}%</span></td>
+            <td class="lens-samples">${sample}</td>
           </tr>`;
         })
         .join("");
       return `
-        <h2><span class="axis-dot" style="background:${axisColor(lens.axis)}"></span>${esc(lens.axis)} <span class="muted" style="font-size:14px">· ${fmt(total)} classified · ${esc(lens.mode || "")}</span></h2>
-        <div class="card" style="padding:0;overflow:hidden">
-          <table>
+        <h2 class="lens-head"><span class="axis-dot" style="background:${axisColor(lens.axis)}"></span>${esc(axisLabel(lens.axis))}
+          <span class="lens-meta"><span class="mono">${esc(lens.axis)}</span> · ${fmt(total)} classified${lens.mode ? ` · ${esc(lens.mode)}` : ""}</span></h2>
+        <div class="card lens-card">
+          <table class="lens-table">
             <thead><tr><th>bucket</th><th>claims</th><th>share</th><th>sample</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
@@ -63,7 +66,7 @@ export async function render(root) {
       ${lenses.rejected.length ? `${fmt(lenses.rejected.length)} ${lenses.rejected.length === 1 ? "was" : "were"} rejected and ${lenses.rejected.length === 1 ? "is" : "are"} shown for honesty.` : "none was rejected."}</p>
     ${keptHtml}
     ${lenses.rejected.length ? `<h2>Rejected axes</h2>
-    <div class="card" style="padding:0;overflow:hidden">
-      <table><thead><tr><th>axis</th><th>reason</th></tr></thead><tbody>${rejected}</tbody></table>
+    <div class="card lens-card">
+      <table class="lens-table"><thead><tr><th>axis</th><th>reason</th></tr></thead><tbody>${rejected}</tbody></table>
     </div>` : ""}`;
 }
