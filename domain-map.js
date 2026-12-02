@@ -99,20 +99,35 @@ function placeLabels(nodes, W, H, taken = []) {
   const hit = (b) => boxes.some((o) => b.x < o.x + o.w && b.x + b.w > o.x && b.y < o.y + o.h && b.y + b.h > o.y);
   const overCircle = (b, self) =>
     nodes.some((n) => n !== self && n.x + n.r > b.x && n.x - n.r < b.x + b.w && n.y + n.r > b.y && n.y - n.r < b.y + b.h);
-  for (const n of [...nodes].sort((a, b) => b.r - a.r)) {
-    const text = shortTitle(n.title);
-    const w = text.length * 6.1 + 4, h = 14;
-    const tries = [
-      { x: n.x - w / 2, y: n.y + n.r + 2, anchor: "middle", tx: n.x, ty: n.y + n.r + 12 },
-      { x: n.x - w / 2, y: n.y - n.r - 16, anchor: "middle", tx: n.x, ty: n.y - n.r - 5 },
-      { x: n.x + n.r + 3, y: n.y - 7, anchor: "start", tx: n.x + n.r + 4, ty: n.y + 4 },
-      { x: n.x - n.r - 3 - w, y: n.y - 7, anchor: "end", tx: n.x - n.r - 4, ty: n.y + 4 },
-    ];
-    n.label = null;
-    for (const t of tries) {
-      const b = { x: t.x, y: t.y, w, h };
-      if (b.x < 2 || b.x + b.w > W - 2 || b.y < 2 || b.y + b.h > H - 2) continue;
-      if (!hit(b) && !overCircle(b, n)) { boxes.push(b); n.label = { ...t, text }; break; }
+  // Pass 1 tries the four sides for every domain, biggest first. Pass 2 tries
+  // the diagonals, only for the domains that pass 1 left without a label.
+  const sorted = [...nodes].sort((a, b) => b.r - a.r);
+  for (const n of sorted) n.label = null;
+  for (const pass of [0, 1]) {
+    for (const n of sorted) {
+      if (n.label) continue;
+      const text = shortTitle(n.title);
+      const w = text.length * 6.1 + 4, h = 14, d = n.r * 0.7;
+      const tries = pass === 0 ? [
+        { x: n.x - w / 2, y: n.y + n.r + 2, anchor: "middle", tx: n.x, ty: n.y + n.r + 12 },
+        { x: n.x - w / 2, y: n.y - n.r - 16, anchor: "middle", tx: n.x, ty: n.y - n.r - 5 },
+        { x: n.x + n.r + 3, y: n.y - 7, anchor: "start", tx: n.x + n.r + 4, ty: n.y + 4 },
+        { x: n.x - n.r - 3 - w, y: n.y - 7, anchor: "end", tx: n.x - n.r - 4, ty: n.y + 4 },
+      ] : [
+        { x: n.x + d, y: n.y - d - 14, anchor: "start", tx: n.x + d + 1, ty: n.y - d - 3 },
+        { x: n.x + d, y: n.y + d, anchor: "start", tx: n.x + d + 1, ty: n.y + d + 11 },
+        { x: n.x - d - w, y: n.y - d - 14, anchor: "end", tx: n.x - d - 1, ty: n.y - d - 3 },
+        { x: n.x - d - w, y: n.y + d, anchor: "end", tx: n.x - d - 1, ty: n.y + d + 11 },
+        ...[-14, 14, -28, 28].flatMap((dy) => [
+          { x: n.x + n.r + 3, y: n.y - 7 + dy, anchor: "start", tx: n.x + n.r + 4, ty: n.y + 4 + dy },
+          { x: n.x - n.r - 3 - w, y: n.y - 7 + dy, anchor: "end", tx: n.x - n.r - 4, ty: n.y + 4 + dy },
+        ]),
+      ];
+      for (const t of tries) {
+        const b = { x: t.x, y: t.y, w, h };
+        if (b.x < 2 || b.x + b.w > W - 2 || b.y < 2 || b.y + b.h > H - 2) continue;
+        if (!hit(b) && !overCircle(b, n)) { boxes.push(b); n.label = { ...t, text }; break; }
+      }
     }
   }
 }
@@ -126,11 +141,16 @@ export function renderDomainMap(el, { domains, fieldOf, fields, neighbours }) {
   // height to keep about the same area (~700k px²) and not crowd.
   const H = Math.round(Math.min(760, Math.max(480, W * 0.52, 700000 / W)));
   const order = [...FIELD_ORDER.filter((id) => fields.some((f) => f.id === id)),
-    ...fields.map((f) => f.id).filter((id) => !FIELD_ORDER.includes(id)), ""];
+    ...fields.map((f) => f.id).filter((id) => !FIELD_ORDER.includes(id))];
+  // "" = the domains that no field names. It gets an anchor only when such a
+  // domain exists; else an empty anchor pushes the real fields off centre.
+  if (domains.some((d) => !fields.some((f) => f.id === fieldOf.get(d.name)))) order.push("");
   const anchors = new Map();
   order.forEach((id, i) => {
+    // One field (a small site, such as a demo) sits in the middle.
+    const rad = order.length > 1 ? 0.33 : 0;
     const t = (i / order.length) * 2 * Math.PI - Math.PI / 2;
-    anchors.set(id, { x: W / 2 + Math.cos(t) * W * 0.33, y: H / 2 + Math.sin(t) * H * 0.33 });
+    anchors.set(id, { x: W / 2 + Math.cos(t) * W * rad, y: H / 2 + Math.sin(t) * H * rad });
   });
   const tint = new Map(order.map((id, i) => [id, FIELD_TINT[i % FIELD_TINT.length]]));
   const maxP = Math.max(1, ...domains.map((d) => d.stats?.papers || 0));
@@ -162,7 +182,9 @@ export function renderDomainMap(el, { domains, fieldOf, fields, neighbours }) {
   const cyAll = nodes.reduce((s, n) => s + n.y, 0) / nodes.length;
   const fieldLabels = new Map();
   const taken = [];
-  for (const id of order) {
+  // A map of one field gets no field name: it would sit in the middle of the
+  // domains, and the list below already names the field.
+  for (const id of order.length > 1 ? order : []) {
     const ms = nodes.filter((n) => n.field === id);
     if (!ms.length || !id) continue;
     const fx = ms.reduce((s, n) => s + n.x, 0) / ms.length;
@@ -223,7 +245,14 @@ export function renderDomainMap(el, { domains, fieldOf, fields, neighbours }) {
     return `<a class="dm-node" href="./${encodeURIComponent(n.name)}/" tabindex="-1" data-name="${esc(n.name)}" aria-label="${esc(n.title)}, ${n.papers} papers">
       <circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" style="--tint:${tint.get(n.field)}"></circle>${lab}</a>`;
   }).join("");
-  el.innerHTML = `<svg class="dm-svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Map of domains; close domains share papers and entities. The list of domains below has the same links.">
+  // Crop the frame to the drawing (circles, field regions and labels), so a
+  // map of a few domains has no wide empty band above or below it.
+  const ys = nodes.flatMap((n) => [n.y - n.r - 26, n.y + n.r + 26]);
+  for (const n of nodes) if (n.label) ys.push(n.label.ty - 12, n.label.ty + 4);
+  for (const fl of fieldLabels.values()) ys.push(fl.y - 16, fl.y + 6);
+  const y0 = Math.max(0, Math.min(...ys) - 8);
+  const vh = Math.min(H, Math.max(...ys) + 8) - y0;
+  el.innerHTML = `<svg class="dm-svg" viewBox="0 ${y0.toFixed(1)} ${W} ${vh.toFixed(1)}" width="100%" role="img" aria-label="Map of domains; close domains share papers and entities. The list of domains below has the same links.">
       <g class="dm-fields">${regions}</g><g class="dm-links">${linkSvg}</g><g class="dm-nodes">${nodeSvg}</g><g class="dm-field-labels">${fieldText}</g></svg>
     <div class="dm-tip" hidden></div>`;
 
@@ -250,7 +279,7 @@ export function renderDomainMap(el, { domains, fieldOf, fields, neighbours }) {
     tip.innerHTML = `<strong>${esc(n.title)}</strong><span>${fmtN(n.papers)} papers</span>${near ? `<span class="muted">Near: ${near}</span>` : `<span class="muted">Shares little with other domains</span>`}`;
     const box = svg.getBoundingClientRect(), s = box.width / W;
     tip.style.left = `${Math.min(box.width - 240, Math.max(0, n.x * s + n.r * s + 8))}px`;
-    tip.style.top = `${Math.max(0, n.y * s - 20)}px`;
+    tip.style.top = `${Math.max(0, (n.y - y0) * s - 20)}px`;
     tip.hidden = false;
   }
   svg.addEventListener("mouseover", (ev) => { const a = ev.target.closest(".dm-node"); focus(a ? a.dataset.name : ""); });
