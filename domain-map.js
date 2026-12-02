@@ -242,7 +242,7 @@ export function renderDomainMap(el, { domains, fieldOf, fields, neighbours }) {
     const lab = n.label
       ? `<text class="dm-label" x="${n.label.tx.toFixed(1)}" y="${n.label.ty.toFixed(1)}" text-anchor="${n.label.anchor}">${esc(n.label.text)}</text>`
       : "";
-    return `<a class="dm-node" href="./${encodeURIComponent(n.name)}/" tabindex="-1" data-name="${esc(n.name)}" aria-label="${esc(n.title)}, ${n.papers} papers">
+    return `<a class="dm-node" href="./${encodeURIComponent(n.name)}/#/graph" tabindex="-1" data-name="${esc(n.name)}" aria-label="${esc(n.title)}, ${n.papers} papers">
       <circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" style="--tint:${tint.get(n.field)}"></circle>${lab}</a>`;
   }).join("");
   // Crop the frame to the drawing (circles, field regions and labels), so a

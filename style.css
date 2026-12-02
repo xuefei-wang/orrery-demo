@@ -242,6 +242,16 @@ code { font-family: var(--mono); font-size: 0.9em; padding: 1px 5px; border-radi
 .field-h { display: flex; align-items: baseline; gap: var(--sp-2); margin: 0 0 var(--sp-3); font-family: var(--sans);
   font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 .field-h .field-n { font-weight: 500; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+/* Demo sites: the domains that fields.json does not feature, closed at first. */
+.more-domains { margin: var(--sp-6) 0 0; border-top: 1px solid var(--border); }
+.more-domains > summary { display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-4) 0 0;
+  cursor: pointer; list-style: none; font-size: var(--fs-md); font-weight: 600; color: var(--text); }
+.more-domains > summary::-webkit-details-marker { display: none; }
+.more-domains > summary::before { content: "▸"; color: var(--muted); transition: transform 0.15s; }
+.more-domains[open] > summary::before { transform: rotate(90deg); }
+.more-domains > summary .field-n { font-size: var(--fs-sm); font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
+.more-domains > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .more-domains > summary::before { transition: none; } }
 .domain-cards { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-3); }
 .domain-card {
   display: flex; flex-direction: column; gap: 6px; padding: var(--sp-4) 18px;

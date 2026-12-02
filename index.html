@@ -115,9 +115,11 @@
       const esc = (s) =>
         String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
       const wrap = document.getElementById("domains");
-      // One card per domain. A domain with "hidden": true ([dashboard].hidden)
+      // One card per domain; it opens the domain on its Graph tab. A domain with "hidden": true ([dashboard].hidden)
       // gets no card. Cards are grouped by field (fields.json); a domain that
-      // fields.json does not name goes to "Other".
+      // fields.json does not name goes to "Other". fields.json may also name
+      // "featured": {"title", "domains"} (a demo site): those cards come first,
+      // and every other card goes in a block that is closed at first.
       const stat = (n, k) => `<span><b>${fmt(n)}</b> ${k}</span>`;
       // Every description opens with the same "Curated, quote-anchored
       // knowledge base of the arXiv papers on"; the card shows the rest.
@@ -153,11 +155,13 @@
       // Field groups are optional: without fields.json every card goes to one group.
       const loadFields = () =>
         fetch("./fields.json")
-          .then((r) => (r.ok ? r.json() : { fields: [] }))
-          .then((j) => j.fields || [])
-          .catch(() => []);
+          .then((r) => (r.ok ? r.json() : {}))
+          .catch(() => ({}));
       try {
-        const [domains, fields, dmap] = await Promise.all([loadDomains(), loadFields(), loadMap()]);
+        const [domains, fieldsFile, dmap] = await Promise.all([loadDomains(), loadFields(), loadMap()]);
+        const fields = fieldsFile.fields || [];
+        const featured = fieldsFile.featured || null;
+        const featuredSet = new Set((featured && featured.domains) || []);
         const title = (d) => String(d.title || d.name);
         const shown = domains
           .filter((d) => !d.hidden)
@@ -215,17 +219,35 @@
           // Empty groups are left out. Within a group each card follows a
           // similar domain (adjacencyOrder); without the similarity file the
           // cards keep the title order.
-          wrap.innerHTML = groups
-            .map((g) => {
-              const inTitleOrder = hits.filter((d) => (fieldOf.get(d.name) || "") === g.id);
-              const inG = Object.keys(neighbours).length ? adjacencyOrder(inTitleOrder, neighbours) : inTitleOrder;
-              if (!inG.length) return "";
-              return `<section class="field">
-                <h3 class="field-h">${esc(g.title)} <span class="field-n">${inG.length}</span></h3>
-                <div class="grid domain-cards">${inG.map((d) => card(`./${encodeURIComponent(d.name)}/`, d)).join("")}</div>
+          const ordered = (ds) => (Object.keys(neighbours).length ? adjacencyOrder(ds, neighbours) : ds);
+          const section = (t, ds) => `<section class="field">
+                <h3 class="field-h">${esc(t)} <span class="field-n">${ds.length}</span></h3>
+                <div class="grid domain-cards">${ds.map((d) => card(`./${encodeURIComponent(d.name)}/#/graph`, d)).join("")}</div>
               </section>`;
+          const byField = (ds) => groups
+            .map((g) => {
+              const inG = ordered(ds.filter((d) => (fieldOf.get(d.name) || "") === g.id));
+              return inG.length ? section(g.title, inG) : "";
             })
             .join("");
+          if (!featuredSet.size) {
+            wrap.innerHTML = byField(hits);
+            return;
+          }
+          // The block of other domains stays as the reader left it; a filter
+          // that finds one of them opens it.
+          const wasOpen = !!wrap.querySelector("details.more-domains")?.open;
+          const top = hits.filter((d) => featuredSet.has(d.name));
+          const rest = hits.filter((d) => !featuredSet.has(d.name));
+          const open = wasOpen || (!!q && rest.length > 0);
+          wrap.innerHTML =
+            (top.length ? section(featured.title || "Featured", ordered(top)) : "") +
+            (rest.length
+              ? `<details class="more-domains"${open ? " open" : ""}>
+                  <summary>${esc(featured.others || "Other domains")} <span class="field-n">${rest.length}</span></summary>
+                  ${byField(rest)}
+                </details>`
+              : "");
         };
         qEl.addEventListener("input", draw);
         draw();
