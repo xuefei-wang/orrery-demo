@@ -7,7 +7,6 @@
   --gx-type-5: #a4646c; --gx-type-6: #5c6f96; --gx-type-7: #8f7a6a;
   --gx-tint: 13%;
   --gx-band: color-mix(in srgb, var(--accent-2) 40%, var(--border));
-  --gx-track: color-mix(in srgb, var(--border) 70%, var(--bg));
 }
 :root[data-theme="dark"] {
   --gx-type-0: #6b7077;
@@ -15,7 +14,6 @@
   --gx-type-5: #cc8a92; --gx-type-6: #8599c6; --gx-type-7: #b39d8b;
   --gx-tint: 16%;
   --gx-band: color-mix(in srgb, var(--accent-2) 45%, var(--border));
-  --gx-track: var(--border);
 }
 
 /* Toolbar: one slim row (wraps on a narrow screen). */
@@ -35,13 +33,6 @@
 .gx-sugg .gx-subtag { color: var(--muted); font-size: 11px; }
 .gx-sugg .gx-stype { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .gx-sugg .gx-snone { color: var(--muted); cursor: default; }
-.gx-seg { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden;
-  height: var(--ctl-h); background: var(--panel); flex: none; }
-.gx-seg button { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm);
-  padding: 0 12px; cursor: pointer; white-space: nowrap; }
-.gx-seg button + button { border-left: 1px solid var(--border); }
-.gx-seg button:hover { color: var(--text); }
-.gx-seg button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--accent); font-weight: 600; }
 .gx-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); cursor: pointer; flex: none; }
 .gx-cap { flex: 1 1 100%; min-width: 0; margin: 0; color: var(--muted); font-size: var(--fs-xs);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -53,7 +44,9 @@
 .gx-canvas { position: absolute; inset: 0; overflow: hidden; }
 .gx-focused .gx-canvas { overflow-y: auto; overflow-x: hidden; }
 .gx-aside { min-width: 0; min-height: 0; overflow: auto; border-left: 1px solid var(--border); background: var(--panel); }
-@media (max-width: 900px) {
+/* 899px: the same breakpoint as the panel's bottom sheet (inspector.css).
+   At 900px the panel was not a sheet yet and took the whole height. */
+@media (max-width: 899px) {
   .gx-wrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   /* The panel module turns its element into a bottom sheet itself. */
   .gx-aside { border-left: 0; }
@@ -72,7 +65,7 @@
 .gx-d3 { stroke: var(--depth-3); }
 .gx-hot { stroke: var(--accent-2); }
 .gx-hot3 { stroke: var(--accent); }
-.gx-link, .gx-conn, .gx-band { fill: none; stroke-linecap: round; }
+.gx-link, .gx-band { fill: none; stroke-linecap: round; }
 .gx-band { stroke: var(--gx-band); opacity: 0.22; }
 .gx-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; cursor: pointer; }
 .gx-halo { stroke-linejoin: round; }
@@ -120,8 +113,6 @@
 .gx-fan .gx-elab { fill: var(--text); }
 .gx-fan .gx-count { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .gx-fan .gx-count3 { fill: var(--depth-3); font-weight: 600; }
-.gx-fan .gx-track { fill: var(--gx-track); }
-.gx-fan .gx-f1 { fill: var(--depth-1); } .gx-fan .gx-f2 { fill: var(--depth-2); } .gx-fan .gx-f3 { fill: var(--depth-3); }
 .gx-fan .gx-rowbg { fill: transparent; }
 .gx-fan .gx-ent, .gx-fan .gx-arr { cursor: pointer; outline: none; }
 .gx-fan .gx-ent:hover .gx-rowbg, .gx-fan .gx-arr:hover .gx-rowbg,
@@ -129,12 +120,19 @@
 .gx-fan .gx-ent:hover .gx-elab, .gx-fan .gx-ent:focus-visible .gx-elab { fill: var(--accent-2); }
 .gx-fan .gx-arr:hover .gx-count, .gx-fan .gx-arr:focus-visible .gx-count { fill: var(--accent); }
 .gx-fan .gx-row-hot .gx-arr .gx-rowbg { fill: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
-/* Fan connectors: one colour and one width, so none hides behind another.
-   Pointing at a row brings its connector forward and dims the rest. */
-.gx-fan .gx-conn { stroke: var(--depth-2); stroke-width: 1.3; opacity: 0.6; transition: opacity 0.1s; }
-.gx-fan .gx-conn-hot { stroke: var(--accent); stroke-width: 2.4; opacity: 1; }
-.gx-fan.gx-hovering .gx-conn { opacity: 0.15; }
-.gx-fan.gx-hovering .gx-conn.on { stroke: var(--accent); stroke-width: 2.4; opacity: 1; }
+/* Fan connectors, bundled by relation (fan.js): row stub -> group spine ->
+   trunk (width = arrows of the relation) -> card; a tall fan adds a bus.
+   One colour. Pointing at a row lights its stub and its group's route. */
+.gx-fan .gx-conns path { fill: none; stroke: var(--depth-2); stroke-linecap: round; opacity: 0.55; transition: opacity 0.1s; }
+.gx-fan .gx-conns .gx-stub, .gx-fan .gx-conns .gx-spine { stroke-width: 1.2; opacity: 0.7; }
+.gx-fan .gx-conns .gx-bus { stroke-linecap: butt; opacity: 0.35; }
+.gx-fan .gx-routes path { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; opacity: 0; }
+.gx-fan .gx-conns .gx-hotc { stroke: var(--accent); opacity: 1; }
+.gx-fan .gx-routes .gx-hotc { opacity: 1; }
+.gx-fan.gx-hovering .gx-conns path { opacity: 0.2; }
+.gx-fan.gx-hovering .gx-conns .on { stroke: var(--accent); opacity: 1; }
+.gx-fan.gx-hovering .gx-routes path { opacity: 0; }
+.gx-fan.gx-hovering .gx-routes .on { opacity: 1; }
 .gx-fan .gx-more, .gx-fan .gx-sidesub { fill: var(--muted); font-size: 11px; }
 .gx-fan .gx-morebtn { cursor: pointer; }
 .gx-fan .gx-morebtn .gx-more { fill: var(--accent); }
@@ -159,3 +157,11 @@
 :root[data-theme="dark"] { --gx-bg-dot: var(--muted); --gx-bg-alpha: 0.26; }
 .gx-bg, .gx-under { position: absolute; left: 0; top: 0; pointer-events: none; }
 .gx-atlas { position: relative; }
+/* The key of the background, bottom left of the atlas. */
+.gx-bgkey { flex-wrap: wrap; max-width: calc(100% - 2 * var(--sp-3)); }
+.gx-bgkey svg { flex: none; }
+.gx-key-dot { fill: var(--gx-bg-dot); }
+.gx-key-ring { fill: none; stroke: var(--gx-bg-dot); stroke-width: 1.2; stroke-dasharray: 1.5 2; }
+/* Keyboard focus on an atlas entity. */
+.gx-atlas .gx-node:focus { outline: none; }
+.gx-atlas .gx-node:focus-visible { stroke: var(--accent); stroke-width: 2.5; fill-opacity: 1; }

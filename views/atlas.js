@@ -323,16 +323,20 @@ const depthWidth = (n) => (n >= 3 ? 1.1 + Math.min(2.6, Math.log2(n - 1)) : n ==
 // Returns {redraw(), destroy()}.
 export function mountAtlas(el, m, opts) {
   const nV = m.V.length;
-  el.innerHTML = `<svg class="gx-svg gx-under" aria-hidden="true"></svg><canvas class="gx-bg" aria-hidden="true"></canvas><svg class="gx-svg gx-atlas" role="img" aria-label="Atlas map of the most connected entities"></svg>
+  el.innerHTML = `<svg class="gx-svg gx-under" aria-hidden="true"></svg><canvas class="gx-bg" aria-hidden="true"></canvas><svg class="gx-svg gx-atlas" role="group" aria-label="Atlas map of the most connected entities. Tab to an entity, Enter to see its arrows."></svg>
     <div class="gx-zoom" role="group" aria-label="Zoom">
       <button type="button" data-z="in" title="Zoom in" aria-label="Zoom in">+</button>
       <button type="button" data-z="out" title="Zoom out" aria-label="Zoom out">−</button>
       <button type="button" data-z="fit" title="Fit the map" aria-label="Fit the map">Fit</button>
     </div>
+    ${m.bg && m.bg.n ? `<div class="gx-legend gx-bgkey" aria-hidden="true">
+      <span><svg width="10" height="10"><circle cx="5" cy="5" r="2" class="gx-key-dot"/></svg>Other entities</span>
+      ${m.bg.nOut ? `<span><svg width="12" height="12"><circle cx="6" cy="6" r="4.5" class="gx-key-ring"/></svg>Outer ring: no path of arrows to the map</span>` : ""}
+    </div>` : ""}
     <div class="gx-tip" hidden></div>`;
   const svg = el.querySelector(".gx-atlas"), under = el.querySelector(".gx-under"), tip = el.querySelector(".gx-tip"), bgc = el.querySelector(".gx-bg");
   const legendEl = () => el.parentElement && el.parentElement.querySelector(".gx-legend");
-  let W = 0, H = 0, view = null, hover = -1, hoverLink = -1;
+  let W = 0, H = 0, view = null, hover = -1, hoverLink = -1, rebuilding = false;
   const serif = serifFamily();
 
   function fit() {
@@ -365,8 +369,12 @@ export function mountAtlas(el, m, opts) {
   const hl = opts.highlight;
   const isHl = (l) => hl && ((l.p.a === hl.a && l.p.b === hl.b) || (l.p.a === hl.b && l.p.b === hl.a));
 
-  // Boxes no label may cover: the corner controls.
+  // Boxes no label may cover: the corner controls. They do not move, so
+  // they are measured once per canvas size (a measure forces a layout).
+  let obsCache = null, obsKey = "";
   function obstacles() {
+    if (obsCache && obsKey === `${W}|${H}`) return obsCache.slice();
+    obsKey = `${W}|${H}`;
     const out = [];
     const r0 = el.getBoundingClientRect();
     for (const c of [el.querySelector(".gx-zoom"), legendEl()]) {
@@ -374,14 +382,20 @@ export function mountAtlas(el, m, opts) {
       const r = c.getBoundingClientRect();
       if (r.width) out.push([r.left - r0.left - 4, r.top - r0.top - 4, r.right - r0.left + 4, r.bottom - r0.top + 4]);
     }
-    return out;
+    obsCache = out;
+    return out.slice();
   }
 
-  // The background entities on a canvas under the SVG: one fill per dot,
-  // drawn again only when the view, the size, or the theme changes (not on
-  // hover), so ~73k dots cost nothing while the reader moves the mouse.
-  let bgKey = "";
-  function drawBackground() {
+  // The background entities on a canvas under the SVG: one fill per dot.
+  // A full draw of 73k dots takes 40-100 ms, too slow for every frame of a
+  // pan or a wheel zoom. So while the view moves, a CSS transform moves the
+  // last drawing (with a small margin of MARGIN px on each side; past it the
+  // edge of the faint fog is briefly empty). A full draw comes ~150 ms after
+  // the view stops, or when the zoom changes by more than 2x. Hover does
+  // not draw. (A wide margin made each full draw ~2.5x slower.)
+  const MARGIN = 40;
+  let bgKey = "", drawn = null, settle = 0;
+  function drawBackground(force = false) {
     const bg = m.bg;
     if (!bg || !bg.n) return;
     const css = getComputedStyle(el);
@@ -389,18 +403,33 @@ export function mountAtlas(el, m, opts) {
     // Fainter when there are very many dots, so 73k dots stay a soft fog.
     const alpha = (parseFloat(css.getPropertyValue("--gx-bg-alpha")) || 0.3) * Math.min(1, Math.sqrt(20000 / bg.n));
     const dpr = window.devicePixelRatio || 1;
-    const key = `${W}|${H}|${dpr}|${view.k}|${view.tx}|${view.ty}|${col}|${alpha}`;
-    if (key === bgKey) return;
-    bgKey = key;
-    const t0 = performance.now();
-    bgc.width = Math.round(W * dpr); bgc.height = Math.round(H * dpr);
-    bgc.style.width = `${W}px`; bgc.style.height = `${H}px`;
-    const ctx = bgc.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
+    const key = `${W}|${H}|${dpr}|${col}|${alpha}`;
     const k = view.k, tx = view.tx, ty = view.ty;
+    if (key === bgKey && drawn) {
+      if (drawn.k === k && drawn.tx === tx && drawn.ty === ty) return;
+      const s = k / drawn.k, dx = tx - s * drawn.tx, dy = ty - s * drawn.ty;
+      if (s <= 2 && s >= 0.5 && !force) {
+        bgc.style.transform = `translate(${dx.toFixed(2)}px,${dy.toFixed(2)}px) scale(${s.toFixed(5)})`;
+        clearTimeout(settle);
+        settle = setTimeout(() => { if (el.isConnected && view) drawBackground(true); }, 150);
+        return;
+      }
+    }
+    bgKey = key;
+    drawn = { k, tx, ty };
+    clearTimeout(settle);
+    const t0 = performance.now();
+    const M = MARGIN, CW = W + 2 * M, CH = H + 2 * M;
+    bgc.width = Math.round(CW * dpr); bgc.height = Math.round(CH * dpr);
+    bgc.style.width = `${CW}px`; bgc.style.height = `${CH}px`;
+    bgc.style.left = bgc.style.top = `${-M}px`;
+    bgc.style.transformOrigin = `${M}px ${M}px`;
+    bgc.style.transform = "";
+    const ctx = bgc.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, dpr * M, dpr * M);
+    ctx.clearRect(-M, -M, CW, CH);
     // Lines first: each dot to the entity it hangs from (one real arrow).
-    const out = (px, py) => px < -2 || py < -2 || px > W + 2 || py > H + 2;
+    const out = (px, py) => px < -M || py < -M || px > W + M || py > H + M;
     if (bg.parent) {
       ctx.strokeStyle = col;
       ctx.globalAlpha = alpha * 0.45;
@@ -429,6 +458,7 @@ export function mountAtlas(el, m, opts) {
 
   function render() {
     if (!view) fit();
+    const tR = performance.now();
     drawBackground();
     svg.setAttribute("width", W);
     svg.setAttribute("height", H);
@@ -474,16 +504,39 @@ export function mountAtlas(el, m, opts) {
     let nodes = "";
     for (let i = 0; i < nV; i++) {
       const dim = on && i !== hover && !m.nbr[hover].has(i);
-      nodes += `<circle class="gx-node gx-t${opts.typeClass(m.V[i])}${dim ? " gx-dim" : ""}${i === hover ? " gx-on" : ""}" data-i="${i}" cx="${sx(i).toFixed(1)}" cy="${sy(i).toFixed(1)}" r="${(m.rad[i] * sz).toFixed(1)}"/>`;
+      nodes += `<circle class="gx-node gx-t${opts.typeClass(m.V[i])}${dim ? " gx-dim" : ""}${i === hover ? " gx-on" : ""}" data-i="${i}" cx="${sx(i).toFixed(1)}" cy="${sy(i).toFixed(1)}" r="${(m.rad[i] * sz).toFixed(1)}" tabindex="0" role="button" aria-label="${esc(m.labels[i].full)}, ${m.deg[i]} arrows"/>`;
     }
-    // Labels: greedy and collision-free; neighbourhood names first.
+    // Labels: greedy; neighbourhood names first. A label may not touch
+    // another label, a corner control, or (if it can) another node's circle.
     const boxes = obstacles();
     const hit = (b) => boxes.some((o) => boxesOverlap(b, o));
     const inView = (b) => b[0] >= 4 && b[2] <= W - 4 && b[1] >= 4 && b[3] <= H - 4;
-    for (let i = 0; i < Math.min(nV, 60); i++) {
-      const r = m.rad[i] * sz * 0.9;
-      boxes.push([sx(i) - r, sy(i) - r, sx(i) + r, sy(i) + r]);
+    // The circles a label should not cover: on hover only the lit ones.
+    // They go in a grid of CELL px squares, so a test reads only the near ones.
+    const CELL = 40, grid = new Map();
+    for (let i = 0; i < nV; i++) {
+      if (on && i !== hover && !m.nbr[hover].has(i)) continue;
+      const r = m.rad[i] * sz + 1, X = sx(i), Y = sy(i);
+      if (X + r < 0 || Y + r < 0 || X - r > W || Y - r > H) continue;
+      for (let gx = Math.floor((X - r) / CELL); gx <= Math.floor((X + r) / CELL); gx++) {
+        for (let gy = Math.floor((Y - r) / CELL); gy <= Math.floor((Y + r) / CELL); gy++) {
+          const key = gx * 4096 + gy;
+          if (!grid.has(key)) grid.set(key, []);
+          grid.get(key).push([X, Y, r, i]);
+        }
+      }
     }
+    // f = 1: the whole circle; f < 1: only its middle part.
+    const onCircle = (b, self, f) => {
+      for (let gx = Math.floor(b[0] / CELL); gx <= Math.floor(b[2] / CELL); gx++) {
+        for (let gy = Math.floor(b[1] / CELL); gy <= Math.floor(b[3] / CELL); gy++) {
+          for (const [X, Y, r, i] of grid.get(gx * 4096 + gy) || []) {
+            if (i !== self && boxesOverlap(b, [X - r * f, Y - r * f, X + r * f, Y + r * f])) return true;
+          }
+        }
+      }
+      return false;
+    };
     let lab = "";
     if (!on) {
       m.commList.forEach((mem, ci) => {
@@ -498,7 +551,15 @@ export function mountAtlas(el, m, opts) {
       });
     }
     const budget = on ? 0 : Math.round(36 * Math.pow(z, 1.6));
-    const want = on ? [hover, ...[...m.nbr[hover]].sort((a, b) => m.deg[b] - m.deg[a])] : [...Array(Math.min(nV, budget)).keys()];
+    let want;
+    if (on) want = [hover, ...[...m.nbr[hover]].sort((a, b) => m.deg[b] - m.deg[a])];
+    else {
+      want = [...Array(Math.min(nV, budget)).keys()];
+      // Every neighbourhood of 3 or more shows at least its most connected
+      // entity (members are in degree order), so a small one is not blank.
+      for (const mem of m.commList) if (mem.length >= 3 && mem[0] >= budget) want.push(mem[0]);
+    }
+    const hub = new Set(on ? [] : m.commList.filter((mem) => mem.length >= 3).map((mem) => mem[0]));
     want.forEach((i, rank) => {
       const big = rank < 12 || i === hover, fs = big ? 12.5 : 11, fw = big ? 600 : 450, L = m.labels[i];
       const t = clipChars(L.main, 28);
@@ -507,14 +568,26 @@ export function mountAtlas(el, m, opts) {
       const q = r * 0.7;
       const cands = [[X + r + 3, Y + 4, "start"], [X - r - 3, Y + 4, "end"], [X, Y - r - 4, "middle"], [X, Y + r + 12, "middle"],
         [X + q + 2, Y - q - 2, "start"], [X - q - 2, Y - q - 2, "end"], [X + q + 2, Y + q + 10, "start"], [X - q - 2, Y + q + 10, "end"]];
-      for (const [tx, ty, an] of cands) {
+      const boxOf = ([tx, ty, an]) => {
         const x0 = an === "start" ? tx : an === "end" ? tx - w : tx - w / 2;
-        const b = [x0, ty - fs + 2, x0 + w, ty + 3];
-        if (!inView(b) || hit(b)) continue;
-        boxes.push(b);
-        lab += `<text class="gx-lab${big ? " gx-big" : ""}" x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${an}" font-size="${fs}" font-weight="${fw}">${esc(t)}${L.sub ? `<tspan class="gx-sub" font-size="9.5" font-weight="400"> ${esc(L.sub)}</tspan>` : ""}</text>`;
-        break;
+        return [x0, ty - fs + 2, x0 + w, ty + 3];
+      };
+      // First a place clear of other circles; then one that covers only
+      // their rims (the text halo keeps both readable); then, for a big
+      // label, a hub, or a label on hover, any free place.
+      const tiers = big || on || hub.has(i) ? [1, 0.5, 0] : [1, 0.5];
+      let pick = null;
+      for (const f of tiers) {
+        for (const c of cands) {
+          const b = boxOf(c);
+          if (inView(b) && !hit(b) && !(f && onCircle(b, i, f))) { pick = [c, b]; break; }
+        }
+        if (pick) break;
       }
+      if (!pick) return;
+      const [[tx, ty, an], b] = pick;
+      boxes.push(b);
+      lab += `<text class="gx-lab${big ? " gx-big" : ""}" x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" text-anchor="${an}" font-size="${fs}" font-weight="${fw}">${esc(t)}${L.sub ? `<tspan class="gx-sub" font-size="9.5" font-weight="400"> ${esc(L.sub)}</tspan>` : ""}</text>`;
     });
     // The halos go on the SVG under the background canvas, so the faint
     // dots show on the neighbourhood tints too; the rest goes on top.
@@ -522,7 +595,12 @@ export function mountAtlas(el, m, opts) {
     under.setAttribute("height", H);
     under.setAttribute("viewBox", `0 0 ${W} ${H}`);
     under.innerHTML = halos;
+    const fa = document.activeElement, focusI = fa && fa.ownerSVGElement === svg && fa.dataset.i !== undefined ? fa.dataset.i : null;
+    rebuilding = true;
     svg.innerHTML = s + `<g class="gx-links">${hits}</g>` + nodes + `<g class="gx-labels" aria-hidden="true">${lab}</g>`;
+    if (focusI !== null) { const n = svg.querySelector(`[data-i="${focusI}"]`); if (n) n.focus({ preventScroll: true }); }
+    rebuilding = false;
+    m.timings.render = performance.now() - tR;
   }
 
   let raf = 0;
@@ -590,6 +668,10 @@ export function mountAtlas(el, m, opts) {
     const li = w && w.l !== undefined ? w.l : -1;
     if (i !== hover || li !== hoverLink) { hover = i; hoverLink = li; req(); }
     if (i < 0 && li < 0) { tip.hidden = true; return; }
+    const r = el.getBoundingClientRect();
+    showTip(i, li, ev.clientX - r.left, ev.clientY - r.top);
+  });
+  function showTip(i, li, px, py) {
     if (i >= 0) {
       const id = m.V[i], n = opts.nodeById.get(id) || {}, L = m.labels[i];
       tip.innerHTML = `<b>${esc(L.full)}</b><br><span class="muted">${esc(opts.typeName(id))} · ${m.deg[i].toLocaleString()} arrows here${n.papers ? ` · ${n.papers.toLocaleString()} papers` : ""}</span><br><span class="muted">Click to see its evidence.</span>`;
@@ -599,10 +681,34 @@ export function mountAtlas(el, m, opts) {
       tip.innerHTML = `<b>${esc(A)}</b> — <b>${esc(B)}</b><br><span class="muted">${p.n} paper${p.n === 1 ? "" : "s"} · ${esc(rels.slice(0, 3).join(", "))}${rels.length > 3 ? ` +${rels.length - 3}` : ""}</span><br><span class="muted">Click to open ${esc(opts.labelOf(a.s).main)} ${esc(a.r.replace(/_/g, " "))} ${esc(opts.labelOf(a.o).main)}.</span>`;
     }
     tip.hidden = false;
-    const r = el.getBoundingClientRect();
-    const tx = ev.clientX - r.left + 14, ty = ev.clientY - r.top + 12;
-    tip.style.left = `${Math.min(tx, W - tip.offsetWidth - 8)}px`;
-    tip.style.top = `${Math.min(ty, H - tip.offsetHeight - 8)}px`;
+    const tx = px + 14, ty = py + 12;
+    tip.style.left = `${Math.max(4, Math.min(tx, W - tip.offsetWidth - 8))}px`;
+    tip.style.top = `${Math.max(4, Math.min(ty, H - tip.offsetHeight - 8))}px`;
+  }
+  // Keyboard: Tab moves through the entities (most connected first), the
+  // focused one lights up like on hover, Enter or Space opens it.
+  svg.addEventListener("focusin", (ev) => {
+    const w = what(ev.target);
+    if (rebuilding || !w || w.i === undefined) return;
+    // An entity out of sight comes to the middle of the canvas.
+    if (sx(w.i) < 40 || sx(w.i) > W - 40 || sy(w.i) < 40 || sy(w.i) > H - 40) {
+      view.tx = W / 2 - view.k * m.x[w.i];
+      view.ty = H / 2 - view.k * m.y[w.i];
+    }
+    if (w.i !== hover) { hover = w.i; hoverLink = -1; }
+    req();
+    showTip(w.i, -1, sx(w.i), sy(w.i));
+  });
+  svg.addEventListener("focusout", () => {
+    if (rebuilding) return;
+    tip.hidden = true;
+    if (hover !== -1) { hover = -1; req(); }
+  });
+  svg.addEventListener("keydown", (ev) => {
+    const w = what(ev.target);
+    if (!w || w.i === undefined || (ev.key !== "Enter" && ev.key !== " ")) return;
+    ev.preventDefault();
+    opts.onNode(m.V[w.i]);
   });
   svg.addEventListener("pointerleave", () => {
     tip.hidden = true;
@@ -630,6 +736,6 @@ export function mountAtlas(el, m, opts) {
   if (mo) mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   return {
     redraw: render,
-    destroy() { if (ro) ro.disconnect(); if (mo) mo.disconnect(); cancelAnimationFrame(raf); },
+    destroy() { if (ro) ro.disconnect(); if (mo) mo.disconnect(); cancelAnimationFrame(raf); clearTimeout(settle); },
   };
 }

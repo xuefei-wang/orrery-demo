@@ -17,7 +17,8 @@ const esc = (s) =>
 
 // Field order around the ellipse: neighbours in this list are neighbours on the map.
 const FIELD_ORDER = ["life", "medicine", "ml-computing", "math-theory", "social", "physical", "earth-space"];
-// Quiet, distinct field tints (validated by eye on both themes; text never uses them).
+// Quiet, distinct field tints (validated by eye on both themes). The field
+// labels use them as text colour; the domain labels do not.
 const FIELD_TINT = ["#2f8f83", "#c0623b", "#5b6fd1", "#8a6bbf", "#a8862a", "#3d84b8", "#5e9e4f", "#8b8f96"];
 
 // A short title for a map label: cut words like "Machine Learning for".
@@ -93,7 +94,7 @@ function layout(nodes, links, anchors, W, H) {
 
 // Greedy label placement: biggest domains first; a label that would overlap
 // a placed label or a foreign circle is left to the hover tooltip.
-function placeLabels(nodes, W, taken = []) {
+function placeLabels(nodes, W, H, taken = []) {
   const boxes = [...taken];
   const hit = (b) => boxes.some((o) => b.x < o.x + o.w && b.x + b.w > o.x && b.y < o.y + o.h && b.y + b.h > o.y);
   const overCircle = (b, self) =>
@@ -110,7 +111,7 @@ function placeLabels(nodes, W, taken = []) {
     n.label = null;
     for (const t of tries) {
       const b = { x: t.x, y: t.y, w, h };
-      if (b.x < 2 || b.x + b.w > W - 2) continue;
+      if (b.x < 2 || b.x + b.w > W - 2 || b.y < 2 || b.y + b.h > H - 2) continue;
       if (!hit(b) && !overCircle(b, n)) { boxes.push(b); n.label = { ...t, text }; break; }
     }
   }
@@ -121,7 +122,9 @@ function placeLabels(nodes, W, taken = []) {
 // `neighbours` = {name: [[other, score], ...]}. Returns {highlight(names|null)}.
 export function renderDomainMap(el, { domains, fieldOf, fields, neighbours }) {
   const W = Math.max(720, el.clientWidth || 1200);
-  const H = Math.round(Math.min(680, Math.max(480, W * 0.52)));
+  // The circles and labels have a fixed size, so a narrow map needs more
+  // height to keep about the same area (~700k px²) and not crowd.
+  const H = Math.round(Math.min(760, Math.max(480, W * 0.52, 700000 / W)));
   const order = [...FIELD_ORDER.filter((id) => fields.some((f) => f.id === id)),
     ...fields.map((f) => f.id).filter((id) => !FIELD_ORDER.includes(id)), ""];
   const anchors = new Map();
@@ -198,7 +201,7 @@ export function renderDomainMap(el, { domains, fieldOf, fields, neighbours }) {
     fieldLabels.set(id, { x, y, title, id });
     taken.push({ x: x - w / 2, y: y - 14, w, h: 20 });
   }
-  placeLabels(nodes, W, taken);
+  placeLabels(nodes, W, H, taken);
 
   // Field regions: the union of a soft blob around each of the field's
   // domains (one group opacity, so overlaps do not darken).
@@ -217,10 +220,10 @@ export function renderDomainMap(el, { domains, fieldOf, fields, neighbours }) {
     const lab = n.label
       ? `<text class="dm-label" x="${n.label.tx.toFixed(1)}" y="${n.label.ty.toFixed(1)}" text-anchor="${n.label.anchor}">${esc(n.label.text)}</text>`
       : "";
-    return `<a class="dm-node" href="./${encodeURIComponent(n.name)}/" data-name="${esc(n.name)}" aria-label="${esc(n.title)}, ${n.papers} papers">
+    return `<a class="dm-node" href="./${encodeURIComponent(n.name)}/" tabindex="-1" data-name="${esc(n.name)}" aria-label="${esc(n.title)}, ${n.papers} papers">
       <circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" style="--tint:${tint.get(n.field)}"></circle>${lab}</a>`;
   }).join("");
-  el.innerHTML = `<svg class="dm-svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Map of domains; close domains share papers and entities">
+  el.innerHTML = `<svg class="dm-svg" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Map of domains; close domains share papers and entities. The list of domains below has the same links.">
       <g class="dm-fields">${regions}</g><g class="dm-links">${linkSvg}</g><g class="dm-nodes">${nodeSvg}</g><g class="dm-field-labels">${fieldText}</g></svg>
     <div class="dm-tip" hidden></div>`;
 
@@ -233,8 +236,14 @@ export function renderDomainMap(el, { domains, fieldOf, fields, neighbours }) {
 
   function focus(name) {
     svg.classList.toggle("dm-hover", !!name);
-    for (const [n, a] of nodeEls) a.classList.toggle("on", !!name && (n === name || (neighbours[name] || []).some(([b]) => b === n)));
-    linkEls.forEach((ln, i) => ln.classList.toggle("on", !!name && (links[i].a.name === name || links[i].b.name === name)));
+    // The domain, its lines, and the domain at the other end of each line.
+    const on = new Set(name ? [name] : []);
+    linkEls.forEach((ln, i) => {
+      const hit = !!name && (links[i].a.name === name || links[i].b.name === name);
+      ln.classList.toggle("on", hit);
+      if (hit) { on.add(links[i].a.name); on.add(links[i].b.name); }
+    });
+    for (const [n, a] of nodeEls) a.classList.toggle("on", on.has(n));
     if (!name) { tip.hidden = true; return; }
     const n = byName.get(name);
     const near = (neighbours[name] || []).slice(0, 3).map(([b]) => esc(shortTitle(titleOf(b)))).join(", ");
@@ -246,12 +255,13 @@ export function renderDomainMap(el, { domains, fieldOf, fields, neighbours }) {
   }
   svg.addEventListener("mouseover", (ev) => { const a = ev.target.closest(".dm-node"); focus(a ? a.dataset.name : ""); });
   svg.addEventListener("mouseleave", () => focus(""));
-  svg.addEventListener("focusin", (ev) => { const a = ev.target.closest(".dm-node"); if (a) focus(a.dataset.name); });
 
   return {
-    // Dim every domain that the filter box leaves out (null = show all).
+    // Dim every domain that the filter box leaves out (null = show all),
+    // and every line that does not join two domains that stay.
     highlight(names) {
       for (const [n, a] of nodeEls) a.classList.toggle("dm-out", !!names && !names.has(n));
+      linkEls.forEach((ln, i) => ln.classList.toggle("dm-out", !!names && !(names.has(links[i].a.name) && names.has(links[i].b.name))));
     },
   };
 }

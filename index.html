@@ -11,6 +11,19 @@
     <meta property="og:description" content="A map of experimental evidence. Every arrow links to the claim, the experiment and the source passage behind it. Pick a domain to explore." />
     <link rel="stylesheet" href="./style.css" />
     <link rel="stylesheet" href="./domain-map.css" />
+    <script>
+      // Set the theme before the first paint, so a dark-theme visitor sees no light flash.
+      // A ?theme=dark|light in the URL wins for this visit (links, screenshots).
+      (() => {
+        const root = document.documentElement;
+        try {
+          const saved = localStorage.getItem("skb-theme");
+          if (saved === "dark" || saved === "light") root.dataset.theme = saved;
+        } catch {}
+        const t = new URLSearchParams(location.search).get("theme");
+        if (t === "dark" || t === "light") root.dataset.theme = t;
+      })();
+    </script>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%AA%90%3C/text%3E%3C/svg%3E" />
   </head>
   <body>
@@ -33,7 +46,7 @@
         <p class="tagline">A map of experimental evidence</p>
         <p class="lead">Every arrow links to the claim, the experiment and the source passage behind it.</p>
         <form class="hero-search" id="hero-search" action="./all/">
-          <input type="search" id="hero-q" placeholder="Search entities and claims in every domain…" aria-label="Search all domains" />
+          <input type="search" id="hero-q" placeholder="Search entities and claims…" aria-label="Search all domains" />
           <button class="btn" type="submit">Search</button>
         </form>
         <p class="all-link muted">or open <a href="./all/">the All-domains search</a></p>
@@ -91,13 +104,8 @@
       import { renderDomainMap, adjacencyOrder, shortTitle } from "./domain-map.js";
 
       // Theme toggle — inlined so the landing needs none of the dashboard engine.
+      // The script in <head> sets the first theme.
       const rootEl = document.documentElement;
-      try {
-        const saved = localStorage.getItem("skb-theme");
-        if (saved) rootEl.dataset.theme = saved;
-      } catch {}
-      const urlTheme = new URLSearchParams(location.search).get("theme");
-      if (urlTheme === "dark" || urlTheme === "light") rootEl.dataset.theme = urlTheme;
       document.getElementById("theme-toggle").addEventListener("click", () => {
         const next = rootEl.dataset.theme === "light" ? "dark" : "light";
         rootEl.dataset.theme = next;
@@ -128,7 +136,7 @@
               <div class="domain-card-title">${esc(d.title || d.name)}</div>
               ${d.description ? `<div class="domain-card-desc muted">${esc(shortDesc(d.description))}</div>` : ""}
               ${near(d)}
-              ${d.stats ? `<div class="domain-card-stats">${[stat(d.stats.papers, "papers"), stat(d.stats.claims, "claims"), stat(d.stats.edges, "arrows")].join(" · ")}</div>` : ""}
+              ${d.stats ? `<div class="domain-card-stats">${[stat(d.stats.papers, "papers"), stat(d.stats.claims, "claims"), stat(d.stats.edges, "arrows")].join("")}</div>` : ""}
             </a>`;
       // Domain similarity (tools/build_domain_map.py). Optional: without it
       // the page has no map and the cards keep the title order.

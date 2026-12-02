@@ -33,6 +33,7 @@
 .ins-crumbs button:hover { color: var(--text); background: var(--panel-2); }
 .ins-cur { color: var(--text); flex: 0 1 auto; }
 .ins-sep { flex: none; color: var(--border); }
+.ins-hint { color: var(--muted); }
 .ins-progress { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; overflow: hidden; }
 .ins-progress b { position: absolute; inset: 0 auto 0 0; width: 4%; background: var(--accent); transition: width .2s; }
 .ins-progress.ins-indet b { width: 30%; animation: ins-slide 1.2s ease-in-out infinite; }
@@ -100,10 +101,9 @@
 .ins-pa { flex: none; }
 .ins-pt { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .ins-open > .ins-prow .ins-pt { visibility: hidden; }
-.ins-plist .ins-card, .ins-plist .ins-wait { padding: 4px 8px 16px; }
+.ins-plist .ins-card, .ins-plist li > .ins-meta { padding: 4px 8px 16px; }
 .ins-open > .ins-prow { font-weight: 600; }
-.ins-also { line-height: 1.6; }
-.ins-also .ins-link { font-size: 12px; }
+.ins-also { padding-top: 24px; }
 
 /* ---------- bottom sheet under 900px ---------- */
 @media (max-width: 899px) {
@@ -112,10 +112,18 @@
     border-top: 1px solid var(--border); border-radius: 14px 14px 0 0;
     box-shadow: var(--shadow); transition: height .2s;
   }
+  /* An entity leaves room for its fan above; an arrow is for reading. */
+  .ins.ins-is-entity { height: 50vh; }
   .ins.ins-is-empty { height: 40vh; }
-  .ins.ins-min { height: 96px; }
-  .ins-grab { display: block; flex: none; height: 14px; position: relative; cursor: pointer; }
-  .ins-grab::after { content: ""; position: absolute; left: 50%; top: 6px; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--border); }
+  .ins.ins-min { height: 76px; }
+  .ins.ins-drag { transition: none; }
+  .ins-grab {
+    display: block; flex: none; width: 100%; height: 20px; position: relative;
+    cursor: grab; touch-action: none; border-radius: 14px 14px 0 0;
+  }
+  .ins-grab::after { content: ""; position: absolute; left: 50%; top: 8px; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--muted); opacity: .5; }
+  .ins-grab:hover::after { opacity: .8; }
+  .ins-grab:focus-visible { outline-offset: -2px; }
   .ins-bar { height: 36px; }
   .ins-sec { padding-left: 16px; padding-right: 16px; }
   .ins-row { padding-top: 8px; padding-bottom: 8px; }

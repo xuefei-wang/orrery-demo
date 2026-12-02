@@ -42,6 +42,11 @@ let HIDDEN = allowed.filter((r) => !ROUTES.includes(r)); // a deep link still op
 
 const nav = document.getElementById("nav");
 const view = document.getElementById("view");
+nav.setAttribute("aria-label", "Views");
+let pageLabel = document.getElementById("brand-name")?.textContent || "Orrery";
+
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 function buildNav() {
   for (const r of ROUTES) {
@@ -59,7 +64,13 @@ function parseHash() {
   const id = (path || ROUTES[0].id).split("/")[0];
   const params = {};
   for (const [k, v] of new URLSearchParams(query)) params[k] = v;
-  const r = ROUTES.find((x) => x.id === id) || HIDDEN.find((x) => x.id === id) || ROUTES[0];
+  const r = ROUTES.find((x) => x.id === id) || HIDDEN.find((x) => x.id === id);
+  // An unknown route (an old or mistyped link) opens the first tab. Correct
+  // the address too, so the URL and the active tab agree.
+  if (!r) {
+    if (path) history.replaceState(null, "", `#/${ROUTES[0].id}`);
+    return { route: ROUTES[0], params: {} };
+  }
   return { route: r, params };
 }
 
@@ -83,9 +94,12 @@ async function route() {
     else a.removeAttribute("aria-current");
   }
   centerActiveTab();
+  // The first tab keeps the plain page title; other tabs put their name first.
+  document.title =
+    r === ROUTES[0] ? `${pageLabel} · Orrery` : `${r.label} · ${pageLabel} · Orrery`;
   // Full-bleed views own their own scrolling (a canvas beside an inspector).
   view.className = ["graph", "matrix", "plots"].includes(r.id) ? "view full" : "view";
-  view.innerHTML = `<div class="empty">Loading ${r.label}…</div>`;
+  view.innerHTML = `<div class="empty" role="status">Loading ${r.label}…</div>`;
   try {
     const mod = await r.mod();
     if (mine !== token) return; // a newer navigation superseded this one
@@ -93,7 +107,14 @@ async function route() {
     await mod.render(view, params);
   } catch (e) {
     if (mine !== token) return;
-    view.innerHTML = `<div class="empty">Failed to load ${r.label}.<br><span class="mono">${e.message}</span></div>`;
+    const home = ROUTES[0];
+    view.innerHTML = `<div class="empty empty-error" role="alert">
+      <p class="empty-title">Could not load ${r.label}.</p>
+      <p class="mono">${esc(e.message)}</p>
+      <p><button type="button" class="btn" data-retry>Try again</button>${
+        r === home ? "" : ` <a class="btn" href="#/${home.id}">Go to ${home.label}</a>`
+      }</p></div>`;
+    view.querySelector("[data-retry]").addEventListener("click", route);
     console.error(e);
   }
 }
@@ -107,12 +128,25 @@ try {
 // ?theme=dark|light in the URL wins for this visit (links, screenshots).
 const urlTheme = new URLSearchParams(location.search).get("theme");
 if (urlTheme === "dark" || urlTheme === "light") root.dataset.theme = urlTheme;
-document.getElementById("theme-toggle").addEventListener("click", () => {
-  const next = root.dataset.theme === "light" ? "dark" : "light";
+const toggle = document.getElementById("theme-toggle");
+// The button tells screen readers what it does; the browser bar colour
+// follows the page background.
+function syncTheme() {
+  const dark = root.dataset.theme === "dark";
+  toggle.setAttribute("aria-label", dark ? "Use the light theme" : "Use the dark theme");
+  toggle.title = toggle.getAttribute("aria-label");
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const bg = getComputedStyle(root).getPropertyValue("--bg").trim();
+  if (meta && bg) meta.content = bg;
+}
+syncTheme();
+toggle.addEventListener("click", () => {
+  const next = root.dataset.theme === "dark" ? "light" : "dark";
   root.dataset.theme = next;
   try {
     localStorage.setItem("skb-theme", next);
   } catch {}
+  syncTheme();
   window.dispatchEvent(new CustomEvent("themechange"));
 });
 
@@ -135,16 +169,20 @@ async function initDomain() {
     // A tab with no content for this domain (tools/dashboard_tabs.py) is left
     // out of the nav; a deep link to it still opens it.
     const empty = new Set((d && d.empty_tabs) || []);
-    HIDDEN = [...HIDDEN, ...ROUTES.filter((r) => empty.has(r.id))];
-    ROUTES = ROUTES.filter((r) => !empty.has(r.id));
+    // Keep at least one tab, so the router always has a first route.
+    if (ROUTES.some((r) => !empty.has(r.id))) {
+      HIDDEN = [...HIDDEN, ...ROUTES.filter((r) => empty.has(r.id))];
+      ROUTES = ROUTES.filter((r) => !empty.has(r.id));
+    }
   }
   const brand = document.getElementById("brand-name");
   if (brand) {
     brand.textContent = label;
-    // The brand truncates in the one-row topbar; the tooltip keeps the full name.
-    brand.closest(".brand")?.setAttribute("title", `${label} · all domains`);
+    // The brand truncates in the one-row topbar; the tooltip keeps the full
+    // name and says where the link goes.
+    brand.closest(".brand")?.setAttribute("title", `${label}. Back to the list of domains`);
   }
-  document.title = `${label} · Orrery`;
+  pageLabel = label;
 }
 
 window.addEventListener("hashchange", route);

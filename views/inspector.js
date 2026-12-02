@@ -170,7 +170,7 @@ export function createInspector(el, ctx) {
   // ---------------- shell ----------------
   el.classList.add("ins");
   el.innerHTML = `
-    <div class="ins-grab" title="Resize the panel" role="button" aria-label="Resize the panel"></div>
+    <button type="button" class="ins-grab" title="Drag to resize, tap to fold" aria-label="Fold the panel" aria-expanded="true"></button>
     <div class="ins-bar">
       <button class="ins-back" type="button" title="Back (Esc)" aria-label="Back">${ICON_BACK}</button>
       <nav class="ins-crumbs" aria-label="Panel path"></nav>
@@ -183,6 +183,12 @@ export function createInspector(el, ctx) {
   const $body = el.querySelector(".ins-body");
   const $grab = el.querySelector(".ins-grab");
 
+  // "Loading claims… 40%" while the file downloads. A big domain (signaling:
+  // 76 MB gzipped) can take many seconds, so the text shows that it moves.
+  function waitText() {
+    const p = store && !store.done ? store.progress : null;
+    return typeof p === "number" && p > 0 && p < 1 ? `Loading claims… ${Math.round(p * 100)}%` : "Loading claims…";
+  }
   function drawProgress() {
     const busy = pending.size > 0 && store && !store.done;
     $prog.hidden = !busy;
@@ -190,6 +196,8 @@ export function createInspector(el, ctx) {
       const p = store.progress;
       $prog.classList.toggle("ins-indet", p === null);
       $prog.firstElementChild.style.width = p === null ? "" : `${Math.round(Math.max(0.04, p) * 100)}%`;
+      const txt = waitText();
+      for (const w of $body.querySelectorAll(".ins-wait")) if (w.textContent !== txt) w.textContent = txt;
     }
   }
 
@@ -263,6 +271,8 @@ export function createInspector(el, ctx) {
     $back.disabled = stack.length < 2;
     const levels = stack.map((lv, i) => ({ lv, i })).filter((x) => x.lv.kind !== "empty");
     const shown = levels.slice(-CRUMBS_SHOWN);
+    // With nothing selected the bar still says what to do (it is all a folded sheet shows).
+    if (!shown.length) { $crumbs.innerHTML = `<span class="ins-cur ins-hint">Select an entity on the map</span>`; return; }
     $crumbs.innerHTML = shown.map(({ lv, i }, j) => {
       const lbl = esc(crumbLabel(lv));
       const sep = j ? `<span class="ins-sep" aria-hidden="true">/</span>` : "";
@@ -278,6 +288,7 @@ export function createInspector(el, ctx) {
     renderBar();
     const top = stack[stack.length - 1] || { kind: "empty" };
     el.classList.toggle("ins-is-empty", top.kind === "empty");
+    el.classList.toggle("ins-is-entity", top.kind === "entity");
     if (top.kind === "entity") $body.innerHTML = entityView(top);
     else if (top.kind === "arrow") $body.innerHTML = arrowView(top);
     else $body.innerHTML = emptyView();
@@ -337,17 +348,18 @@ export function createInspector(el, ctx) {
     const outs = outBy.get(lv.id) || [];
     const ins = inBy.get(lv.id) || [];
     const { name, full } = nameOf(lv.id);
-    const nArrows = outs.length + ins.filter((t) => t.s !== lv.id).length;
-    let nPapers = n.papers;
-    if (nPapers === undefined) {
-      const ps = new Set();
-      for (const t of [...outs, ...ins]) for (const p of t.papers) ps.add(p);
-      nPapers = ps.size;
-    }
+    // Counted as the Graph tab's fan counts them: distinct arrows to or from
+    // other entities (an arrow from the entity to itself is left out).
+    const linked = [...outs, ...ins].filter((t) => t.s !== t.o);
+    const nArrows = linked.length;
+    const ps = new Set();
+    for (const t of linked) for (const p of t.papers) ps.add(p);
+    const nPapers = ps.size;
     const metaLine = [n.type && n.type !== "untyped" ? human(n.type) : "", full, plural(nPapers, "paper"), plural(nArrows, "arrow")].filter(Boolean).join(" · ");
     const o = n.origin;
     const origin = o ? `<p>Introduced by ${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${esc(o.display || o.key)}</a>` : esc(o.display || o.key)}${o.basis ? `: ${esc(o.basis)}` : ""}</p>` : "";
     const nClaims = new Set([...outs, ...ins].flatMap((t) => t.cids)).size;
+    // The Claims search matches text, so its link gets the name, not the node id ("GSK3B@orth").
     return `<header class="ins-sec ins-head">
         <h2 class="ins-title">${esc(name)}</h2>
         <p class="ins-meta">${esc(metaLine)}</p>
@@ -359,8 +371,7 @@ export function createInspector(el, ctx) {
         <summary>About</summary>
         <div class="ins-about-b">
           ${origin}
-          <p class="ins-meta">${esc(plural(nClaims, "claim"))} name ${esc(name)} in an arrow. Node id: ${esc(lv.id)}</p>
-          <p><a href="#/claims?q=${encodeURIComponent(lv.id)}">Search all claims for ${esc(name)}</a></p>
+          <p class="ins-meta">${esc(plural(nClaims, "claim"))} name ${esc(name)} in an arrow. Node id: ${esc(lv.id)}</p>          <p><a href="#/claims?q=${encodeURIComponent(name)}">Search all claims for ${esc(name)}</a></p>
         </div>
       </details>`;
   }
@@ -391,11 +402,15 @@ export function createInspector(el, ctx) {
     return (c.numbers || []).filter((v) => v && v.value !== null && v.value !== undefined && /\d/.test(String(v.value)) && !text.includes(String(v.value)))
       .slice(0, 3).map((v) => `${v.quantity ? `${v.quantity} ` : ""}${v.value}${v.unit ? ` ${v.unit}` : ""}`);
   }
+  // A qualifier that only repeats the experiment ("in HEK293T cells" after
+  // "HEK293T cells") is left out: every word of 3+ letters is already there.
+  const words = (s) => String(s).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && w !== "and" && w !== "the");
   function expLine(c, t) {
     const ex = c.experiment || {};
     const parts = [ex.system, ex.perturbation && !/^observational$/i.test(ex.perturbation) ? ex.perturbation : "", ex.measurement]
       .map((x) => String(x || "").trim()).filter(Boolean);
-    const quals = [...new Set(t.quals.get(c.id) || [])];
+    const have = new Set(words(parts.join(" ")));
+    const quals = [...new Set(t.quals.get(c.id) || [])].filter((q) => { const w = words(q); return !w.length || !w.every((x) => have.has(x)); });
     return [...parts, ...quals, ...numbersOf(c)].join(" · ");
   }
 
@@ -460,7 +475,7 @@ export function createInspector(el, ctx) {
         lead = `<p class="ins-meta">${failed.has(t.key) ? "The claims could not be loaded." : "No claim text for this arrow."}</p>`;
       }
     } else {
-      lead = `<p class="ins-meta ins-wait">Loading claims…</p>`;
+      lead = `<p class="ins-meta ins-wait">${waitText()}</p>`;
     }
 
     const year = (k) => String((paperOf(k) || {}).year || (String(k).match(/(\d{4})[a-z]?$/) || [])[1] || "");
@@ -474,7 +489,7 @@ export function createInspector(el, ctx) {
       let body = "";
       if (open) {
         const c = ready ? bestClaim(byPaper.get(k)) : null;
-        body = c ? cardHTML(c, t, k, byPaper.get(k), "title", ui) : `<p class="ins-meta ins-wait">${ready ? "No claim text." : "Loading claims…"}</p>`;
+        body = c ? cardHTML(c, t, k, byPaper.get(k), "title", ui) : (ready ? `<p class="ins-meta">No claim text.</p>` : `<p class="ins-meta ins-wait">${waitText()}</p>`);
       }
       return `<li class="${open ? "ins-open" : ""}">
         <button type="button" class="ins-prow" data-paper="${esc(k)}" aria-expanded="${open}" title="${esc(tip)}">
@@ -485,7 +500,14 @@ export function createInspector(el, ctx) {
     // Other arrows between the same two entities, either way round.
     const also = [...(outBy.get(t.s) || []).filter((x) => x.o === t.o), ...(t.s === t.o ? [] : (outBy.get(t.o) || []).filter((x) => x.o === t.s))]
       .filter((x) => x.key !== t.key).sort(byPapers);
-    const alsoHTML = also.length ? `<p class="ins-meta ins-also">Also: ${also.slice(0, 6).map((x) => `<button type="button" class="ins-link" data-arrow="${esc(x.key)}">${esc(x.s === t.s ? relText(x) : `${nameOf(x.s).name} ${relText(x)} ${nameOf(x.o).name}`)}</button> (${fmt(x.papers.size)})`).join(", ")}${also.length > 6 ? `, +${also.length - 6} more` : ""}</p>` : "";
+    // Same row look as the entity view; the reverse direction reads as a full sentence.
+    const alsoHTML = also.map((x) => {
+      const txt = x.s === t.s ? `<span class="ins-rel">${esc(relText(x))}</span> ${esc(nameOf(x.o).name)}`
+        : `${esc(nameOf(x.s).name)} <span class="ins-rel">${esc(relText(x))}</span> ${esc(nameOf(x.o).name)}`;
+      return `<li><button type="button" class="ins-row" data-arrow="${esc(x.key)}">
+        <span class="ins-row-t">${txt}</span><span class="ins-count" data-d="${depthClass(x.papers.size)}">${plural(x.papers.size, "paper")}</span>
+      </button></li>`;
+    }).join("");
 
     return `<header class="ins-sec ins-head">
         <h2 class="ins-title">${end(t.s)} <span class="ins-verb">${esc(relText(t))}</span> ${end(t.o)}</h2>
@@ -496,7 +518,10 @@ export function createInspector(el, ctx) {
         <h3 class="ins-h">${plural(rest.length, leadKey ? "more paper" : "paper")}</h3>
         <ul class="ins-plist">${restHTML}</ul>
       </section>` : ""}
-      ${alsoHTML ? `<div class="ins-sec">${alsoHTML}</div>` : ""}`;
+      ${alsoHTML ? `<section class="ins-sec ins-also">
+        <h3 class="ins-h">Other arrows between ${esc(nameOf(t.s).name)} and ${esc(nameOf(t.o).name)}</h3>
+        <ul class="ins-rows">${alsoHTML}</ul>
+      </section>` : ""}`;
   }
 
   // ---------------- copy ----------------
@@ -517,18 +542,32 @@ export function createInspector(el, ctx) {
     lines.push(`Source: ${src}`);
     return lines.join("\n");
   }
-  async function copyText(s) {
+  // The Clipboard API, else the old execCommand path (http pages, old
+  // browsers). The fallback textarea sits off screen, and focus goes back to
+  // the button, so neither the page nor the keyboard user jumps.
+  async function copyText(s, btn) {
     try { await navigator.clipboard.writeText(s); return true; } catch {
       const ta = document.createElement("textarea");
-      ta.value = s; document.body.appendChild(ta); ta.select();
+      ta.value = s;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;top:0;left:-9999px;opacity:0";
+      document.body.appendChild(ta);
+      ta.select();
       let ok = false;
       try { ok = document.execCommand("copy"); } catch { ok = false; }
       ta.remove();
+      if (btn && btn.isConnected) btn.focus({ preventScroll: true });
       return ok;
     }
   }
 
   // ---------------- events ----------------
+  // render() redraws the body, so a clicked toggle is a new element: focus it
+  // again, or a keyboard user is sent back to the top of the page.
+  function refocus(attr, val) {
+    const hit = [...$body.querySelectorAll(`[data-${attr}]`)].find((x) => x.dataset[attr] === val);
+    if (hit) hit.focus({ preventScroll: true });
+  }
   function onClick(ev) {
     const b = ev.target.closest("button, summary");
     if (!b || !el.contains(b)) return;
@@ -549,17 +588,18 @@ export function createInspector(el, ctx) {
       const was = !!ui.expand[d.expand];
       ui.expand[d.expand] = !was;
       render();
-      if (!was) { const inp = $body.querySelector(`[data-filter="${d.expand}"]`); if (inp) inp.focus({ preventScroll: true }); }
+      if (!was) { const inp = $body.querySelector(`[data-filter="${d.expand}"]`); if (inp) inp.focus({ preventScroll: true }); else refocus("expand", d.expand); }
+      else refocus("expand", d.expand);
       return;
     }
-    if (d.paper) { ui.open.has(d.paper) ? ui.open.delete(d.paper) : ui.open.add(d.paper); render(); return; }
-    if (d.moreclaims) { ui.moreClaims.has(d.moreclaims) ? ui.moreClaims.delete(d.moreclaims) : ui.moreClaims.add(d.moreclaims); render(); return; }
+    if (d.paper) { ui.open.has(d.paper) ? ui.open.delete(d.paper) : ui.open.add(d.paper); render(); refocus("paper", d.paper); return; }
+    if (d.moreclaims) { ui.moreClaims.has(d.moreclaims) ? ui.moreClaims.delete(d.moreclaims) : ui.moreClaims.add(d.moreclaims); render(); refocus("moreclaims", d.moreclaims); return; }
     if (d.copy) {
       const t = triples.get(top.key);
       if (!t) return;
-      copyText(evidenceText(t, d.copy)).then((ok) => {
-        b.textContent = ok ? "Copied" : "Copy failed";
-        setTimeout(() => { if (b.isConnected) b.textContent = "Copy evidence"; }, 1600);
+      copyText(evidenceText(t, d.copy), b).then((ok) => {
+        b.textContent = ok ? "Copied" : "Copy blocked by the browser";
+        setTimeout(() => { if (b.isConnected) b.textContent = "Copy evidence"; }, ok ? 1600 : 4000);
       });
     }
   }
@@ -589,10 +629,47 @@ export function createInspector(el, ctx) {
     }
     if (back()) ev.preventDefault();
   }
-  const onGrab = () => el.classList.toggle("ins-min");
+  // The bottom sheet (narrow screens): tap the handle to fold or unfold it,
+  // or drag it to any height. A drag that ends low folds the sheet.
+  function setMin(min) {
+    el.classList.toggle("ins-min", min);
+    el.style.height = "";
+    $grab.setAttribute("aria-expanded", String(!min));
+    $grab.setAttribute("aria-label", min ? "Unfold the panel" : "Fold the panel");
+  }
+  let drag = null;
+  const onGrab = () => { if (drag && drag.moved) return; setMin(!el.classList.contains("ins-min")); };
+  const onDown = (ev) => {
+    if (ev.button !== 0) return;
+    drag = { y: ev.clientY, h: el.getBoundingClientRect().height, moved: false };
+    try { $grab.setPointerCapture(ev.pointerId); } catch { /* the drag still works while the pointer stays on the handle */ }
+  };
+  const onMove = (ev) => {
+    if (!drag) return;
+    const dy = ev.clientY - drag.y;
+    if (!drag.moved && Math.abs(dy) < 6) return;
+    drag.moved = true;
+    el.classList.add("ins-drag");
+    el.style.height = `${Math.max(56, Math.min(window.innerHeight * 0.92, drag.h - dy))}px`;
+  };
+  const onUp = () => {
+    if (!drag) return;
+    el.classList.remove("ins-drag");
+    if (drag.moved) {
+      const h = el.getBoundingClientRect().height;
+      if (h < 140) setMin(true);
+      else { el.classList.remove("ins-min"); $grab.setAttribute("aria-expanded", "true"); $grab.setAttribute("aria-label", "Fold the panel"); }
+    }
+    // The click that follows a drag must not fold the sheet.
+    setTimeout(() => { drag = null; }, 0);
+  };
   el.addEventListener("click", onClick);
   el.addEventListener("input", onInput);
   $grab.addEventListener("click", onGrab);
+  $grab.addEventListener("pointerdown", onDown);
+  $grab.addEventListener("pointermove", onMove);
+  $grab.addEventListener("pointerup", onUp);
+  $grab.addEventListener("pointercancel", onUp);
   document.addEventListener("keydown", onKey);
   const scrollKeep = () => saveScroll();
   $body.addEventListener("scroll", scrollKeep, { passive: true });
@@ -600,16 +677,23 @@ export function createInspector(el, ctx) {
   // Start the claims download when the browser is idle, so the first arrow opens faster.
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
   const cancelIdle = window.cancelIdleCallback || clearTimeout;
-  const idleId = idle(() => ensureStore());
+  // Not with Save-Data on: the file of a big domain is tens of MB.
+  const conn = navigator.connection || {};
+  const idleId = conn.saveData ? 0 : idle(() => ensureStore());
 
   render(0);
+  // On a narrow screen the sheet starts folded, so it does not hide the atlas;
+  // a selection on the map unfolds it (show), and a return to the map folds it.
+  const narrow = () => !!(window.matchMedia && window.matchMedia(NARROW).matches);
+  if (narrow()) setMin(true);
 
   return {
     show(state) {
       const lv = levelOf(state);
+      if (lv.kind === "empty" && narrow()) setMin(true);
       if (lv.kind === "empty" && stack.length && stack[stack.length - 1].kind === "empty") return;
       // A narrow screen opens the sheet again when the map selects something.
-      if (lv.kind !== "empty" && window.matchMedia && window.matchMedia(NARROW).matches) el.classList.remove("ins-min");
+      if (lv.kind !== "empty" && narrow() && el.classList.contains("ins-min")) setMin(false);
       push(lv);
     },
     setHubs(ids) {
@@ -622,10 +706,15 @@ export function createInspector(el, ctx) {
       el.removeEventListener("click", onClick);
       el.removeEventListener("input", onInput);
       $grab.removeEventListener("click", onGrab);
+      $grab.removeEventListener("pointerdown", onDown);
+      $grab.removeEventListener("pointermove", onMove);
+      $grab.removeEventListener("pointerup", onUp);
+      $grab.removeEventListener("pointercancel", onUp);
       $body.removeEventListener("scroll", scrollKeep);
       document.removeEventListener("keydown", onKey);
       if (unProgress) unProgress();
-      el.classList.remove("ins", "ins-is-empty", "ins-min");
+      el.classList.remove("ins", "ins-is-empty", "ins-is-entity", "ins-min", "ins-drag");
+      el.style.height = "";
       el.innerHTML = "";
     },
   };

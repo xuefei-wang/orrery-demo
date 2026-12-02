@@ -23,7 +23,7 @@ import { mountFan } from "./fan.js";
 // The side panel is inspector.js (createInspector); it loads the claims
 // itself. If its import fails, a minimal panel stands in.
 //
-// URL params (read on render, written with history.replaceState):
+// URL params (read on render; a focus change pushes a history entry, the rest replace it):
 //   focus=<node id>   arrow=<s>|<r>|<o>   q=<search text>
 //   modules=1|all|<gene set id>  (only for a domain whose meta.modules is set)
 // Older params (papers, deg, edges, type, rel, layer) are ignored.
@@ -206,14 +206,23 @@ export async function render(root, params = {}) {
       const hl = state.arrow ? tripleKey(state.arrow.s, state.arrow.r, state.arrow.o) : "";
       mounted = mountFan(canvas, data, {
         labelOf, tripleKey, highlight: hl,
+        expanded: { up: fanMax.up === Infinity, down: fanMax.down === Infinity },
         onFocus: (x) => setFocus(x),
         onArrow: (a) => openArrow(a),
-        onMore: (side) => { fanMax[side] = Infinity; const y = canvas.scrollTop; draw(); canvas.scrollTop = y; },
+        // "Show all" lifts the limit of one side; "Show fewer" puts it back.
+        onMore: (side) => {
+          const open = fanMax[side] !== Infinity;
+          fanMax[side] = open ? Infinity : 20;
+          const y = canvas.scrollTop;
+          draw();
+          canvas.scrollTop = open ? y : 0;
+        },
       });
       timings.fan = prep + mounted.ms;
       const shown = (sd) => sd.groups.reduce((a, g) => a + g.rows.length, 0);
-      const part = (sd) => (sd.rest ? `the ${fmt(shown(sd))} strongest` : `all ${fmt(shown(sd))}`);
-      cap.textContent = `${L.main}: ${fmt(data.totalArrows)} arrows from ${fmt(data.totalPapers)} papers. Showing ${part(up)} in and ${part(down)} out.`;
+      const part = (sd) => (!sd.n ? "none" : sd.rest ? `the ${fmt(shown(sd))} strongest` : `all ${fmt(shown(sd))}`);
+      const pl = (n, w) => `${fmt(n)} ${w}${n === 1 ? "" : "s"}`;
+      cap.textContent = `${L.main}: ${pl(data.totalArrows, "arrow")} from ${pl(data.totalPapers, "paper")}. Showing ${part(up)} in and ${part(down)} out. Line width: arrows per relation.`;
     } else {
       const key = state.modules;
       let m = atlasCache.get(key);
@@ -257,7 +266,7 @@ export async function render(root, params = {}) {
     state.focus = id && nodeById.has(id) ? id : "";
     fanMax = { up: 20, down: 20 };
     state.arrow = null;
-    syncHash();
+    syncHash(true);
     draw();
     canvas.scrollTop = 0;
     if (!fromPanel) showPanel(state.focus ? { focus: state.focus } : {});
@@ -275,14 +284,19 @@ export async function render(root, params = {}) {
     showPanel({ arrow: a });
   }
 
-  function syncHash() {
+  // A focus change is a new history entry, so the browser Back button goes
+  // from the fan back to the map (the router renders the old URL again).
+  // Other changes (arrow, search text, modules) replace the current entry.
+  function syncHash(push = false) {
     const p = new URLSearchParams();
     if (state.focus) p.set("focus", state.focus);
     if (state.arrow) p.set("arrow", `${state.arrow.s}|${state.arrow.r}|${state.arrow.o}`);
     if (state.q) p.set("q", state.q);
     if (state.modules) p.set("modules", state.modules === IMMUNE_PICK ? "1" : state.modules);
     const q = p.toString();
-    history.replaceState(null, "", `#/graph${q ? "?" + q : ""}`);
+    const url = `#/graph${q ? "?" + q : ""}`;
+    if (push && url !== location.hash) history.pushState(null, "", url);
+    else history.replaceState(null, "", url);
   }
 
   back.addEventListener("click", () => setFocus(""));

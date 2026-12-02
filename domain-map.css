@@ -19,8 +19,9 @@
 .dm-label { font-size: 11px; fill: var(--text); pointer-events: none;
   paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
 .dm-node { cursor: pointer; }
+/* The map is for the mouse: its links are out of the tab order (domain-map.js),
+   because the cards below give the same links to the keyboard. */
 .dm-node:focus { outline: none; }
-.dm-node:focus-visible circle { stroke: var(--text); stroke-width: 2; }
 
 /* Hover: the domain and its neighbours stay, the rest fades. */
 .dm-svg.dm-hover .dm-link { stroke-opacity: 0.15; }
@@ -29,6 +30,7 @@
 .dm-node.on circle { fill-opacity: 1; }
 /* The filter box dims the domains it leaves out. */
 .dm-node.dm-out { opacity: 0.12; }
+.dm-link.dm-out { stroke-opacity: 0.12; }
 
 .dm-tip { position: absolute; z-index: 2; display: flex; flex-direction: column; gap: 2px; max-width: 240px;
   padding: 8px 10px; font-size: var(--fs-xs); line-height: 1.4; pointer-events: none;
@@ -36,4 +38,6 @@
 .dm-tip strong { font-family: var(--serif); font-size: var(--fs-sm); font-weight: 600; }
 
 .domain-card-near { font-size: var(--fs-xs); margin-top: var(--sp-1); }
+/* Under 640px the map would scale its 11px labels down to ~5px; the cards
+   ("Near: ...") carry the same information there. */
 @media (max-width: 640px) { .dm { display: none; } }

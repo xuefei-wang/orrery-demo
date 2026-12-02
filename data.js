@@ -37,13 +37,15 @@ export const getDomain = () => domain;
 export async function loadFrom(from, name) {
   const key = `${from}/${name}`;
   if (!cache.has(key)) {
-    cache.set(
-      key,
-      fetch(dataURL(`${from}/${name}.json`)).then((r) => {
-        if (!r.ok) throw new Error(`failed to load ${from}/${name}.json (${r.status})`);
-        return readJSON(r);
-      }),
-    );
+    const p = fetch(dataURL(`${from}/${name}.json`)).then((r) => {
+      if (!r.ok) throw new Error(`failed to load ${from}/${name}.json (${r.status})`);
+      return readJSON(r);
+    });
+    // Do not keep a failure: a later call (the "Try again" button) fetches again.
+    p.catch(() => {
+      if (cache.get(key) === p) cache.delete(key);
+    });
+    cache.set(key, p);
   }
   return cache.get(key);
 }
