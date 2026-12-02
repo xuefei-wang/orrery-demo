@@ -263,3 +263,159 @@ export function moduleEdgeDetail(edge, detail) {
 export function moduleClaimDetail(edge, cid, detail) {
   return detail.get(pairKey(cid, edge.subject, edge.relation, edge.object)) || null;
 }
+
+// --- the atlas map and the evidence fan (graph.js, atlas.js, fan.js) ---
+
+// The evidence filter of the Graph tab (URL param `papers`): "2" or "3"
+// keeps the arrows with at least that many papers, "1only" keeps only the
+// single-paper arrows, and anything else (or nothing) keeps every arrow.
+export function parsePapersParam(v) {
+  if (v === "1only") return { key: "1only", min: 1, only1: true };
+  if (v === "2" || v === "3") return { key: v, min: +v, only1: false };
+  return { key: "", min: 1, only1: false };
+}
+
+// Does an arrow with `n` papers pass the filter of parsePapersParam?
+export const papersPass = (n, f) => (f && f.only1 ? n === 1 : n >= ((f && f.min) || 1));
+
+// The "<s>|<r>|<o>" value of the URL param `arrow`. A node id may hold a
+// "|", so the split takes the relation from `relations` (a Set) and both
+// ends from `hasNode`; with no such split it falls back to the plain
+// three-part split. Returns {s, r, o} or null.
+export function parseArrowParam(v, relations, hasNode) {
+  if (!v) return null;
+  const parts = String(v).split("|");
+  if (parts.length < 3) return null;
+  for (let i = 1; i < parts.length - 1; i++) {
+    const s = parts.slice(0, i).join("|"), r = parts[i], o = parts.slice(i + 1).join("|");
+    if ((!relations || relations.has(r)) && (!hasNode || (hasNode(s) && hasNode(o)))) return { s, r, o };
+  }
+  return parts.length === 3 ? { s: parts[0], r: parts[1], o: parts[2] } : null;
+}
+
+// Display name of a graph node, for drawing only (the id stays the key):
+// {main, sub, full}. An organism in brackets becomes a short muted tag
+// ("(Homo sapiens)" -> "human"); the ortholog group gets no tag. An
+// all-caps process name reads as a phrase ("CELL_DEATH" -> "Cell death").
+const ORGANISM = {
+  "Homo sapiens": "human", "Mus musculus": "mouse", "Rattus norvegicus": "rat",
+  "ortholog group, organism not stated": "", "Danio rerio": "zebrafish",
+  "Drosophila melanogaster": "fly", "Saccharomyces cerevisiae": "yeast",
+  "Caenorhabditis elegans": "worm", "Xenopus laevis": "frog", "Gallus gallus": "chicken",
+};
+const TAXON = { 9606: "human", 10090: "mouse", 10116: "rat", 7955: "zebrafish", 7227: "fly", 4932: "yeast", 559292: "yeast", 6239: "worm", 8355: "frog", 9031: "chicken", orth: "" };
+export function entityLabel(n) {
+  const id = String((n && n.id) ?? "");
+  let s = (n && n.label) || id, sub = "";
+  const m = s.match(/^(.*?)\s*\(([^()]*)\)$/);
+  const tax = id.match(/@(\w+)$/);
+  if (m && (m[2] in ORGANISM || tax)) {
+    s = m[1];
+    sub = m[2] in ORGANISM ? ORGANISM[m[2]] : m[2];
+  } else if (tax && s === id) {
+    s = id.slice(0, -tax[0].length);
+    sub = tax[1] in TAXON ? TAXON[tax[1]] : tax[1];
+  }
+  if (/^[A-Z][A-Z_]{3,}$/.test(s) && /process|compartment|phenotype|cell_state/.test((n && n.type) || ""))
+    s = s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ");
+  else if (/^[A-Z0-9-]+(_[A-Z0-9-]+)+$/.test(s)) s = s.replace(/_/g, " ");
+  return { main: s, sub, full: (n && n.label) || id };
+}
+
+// One side of the evidence fan. `list`: the arrows into (other = "s") or out
+// of (other = "o") the focus, each {s, r, o, n} with n = papers. The `max`
+// best-supported arrows are shown (ties: the other end's degree, via
+// `degreeOf`), grouped by relation, the groups by their summed papers.
+// Returns {groups: [{rel, rows, total}], n, rest, restSingle}: rest is the
+// number of arrows left out, restSingle how many of those have one paper.
+export function fanSide(list, other, max = 20, degreeOf = () => 0) {
+  const rows = [...list].sort(
+    (a, b) => b.n - a.n || degreeOf(b[other]) - degreeOf(a[other]) || String(a[other]).localeCompare(String(b[other])),
+  );
+  const shown = rows.slice(0, max), rest = rows.slice(max);
+  const relTotal = new Map();
+  for (const r of rows) relTotal.set(r.r, (relTotal.get(r.r) || 0) + 1);
+  const groups = new Map();
+  for (const r of shown) (groups.get(r.r) || groups.set(r.r, []).get(r.r)).push(r);
+  const out = [...groups]
+    .map(([rel, rs]) => ({ rel, rows: rs, total: relTotal.get(rel), w: rs.reduce((a, r) => a + r.n, 0) }))
+    .sort((a, b) => b.w - a.w || a.rel.localeCompare(b.rel));
+  return { groups: out, n: rows.length, rest: rest.length, restSingle: rest.filter((r) => r.n === 1).length };
+}
+
+// A deterministic PRNG (LCG), so a layout is the same on every visit.
+export function rng(seed = 7) {
+  let s = seed >>> 0;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+}
+
+// Louvain communities of a weighted undirected graph: `n` nodes, `links`
+// [{i, j, w}]. Up to four levels, node order shuffled by `seed`. Returns
+// the community index of each node (0..k-1, in order of first node).
+export function louvain(n, links, seed = 11) {
+  const rand = rng(seed);
+  let member = Array.from({ length: n }, (_, i) => i), cur = n;
+  let es = links.map((e) => [e.i, e.j, e.w]);
+  for (let lvl = 0; lvl < 4; lvl++) {
+    const adj = Array.from({ length: cur }, () => new Map());
+    for (const [a, b, w] of es) {
+      adj[a].set(b, (adj[a].get(b) || 0) + w);
+      adj[b].set(a, (adj[b].get(a) || 0) + w);
+    }
+    const k = new Float64Array(cur);
+    let m2 = 0;
+    for (let i = 0; i < cur; i++) for (const [, w] of adj[i]) { k[i] += w; m2 += w; }
+    if (!m2) break;
+    const comm = Int32Array.from({ length: cur }, (_, i) => i), tot = Float64Array.from(k);
+    const order = Array.from({ length: cur }, (_, i) => i);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    let moved = true, any = false, guard = 0;
+    while (moved && guard++ < 30) {
+      moved = false;
+      for (const i of order) {
+        const ci = comm[i], wc = new Map();
+        for (const [j, w] of adj[i]) if (j !== i) wc.set(comm[j], (wc.get(comm[j]) || 0) + w);
+        tot[ci] -= k[i];
+        let best = ci, gain = (wc.get(ci) || 0) - (tot[ci] * k[i]) / m2;
+        for (const [c, w] of wc) {
+          const g = w - (tot[c] * k[i]) / m2;
+          if (g > gain + 1e-12) { gain = g; best = c; }
+        }
+        tot[best] += k[i];
+        comm[i] = best;
+        if (best !== ci) moved = any = true;
+      }
+    }
+    if (!any) break;
+    const ren = new Map();
+    comm.forEach((c) => ren.has(c) || ren.set(c, ren.size));
+    member = member.map((c) => ren.get(comm[c]));
+    es = es.map(([a, b, w]) => [ren.get(comm[a]), ren.get(comm[b]), w]);
+    cur = ren.size;
+  }
+  const ren = new Map();
+  return member.map((c) => (ren.has(c) ? ren.get(c) : ren.set(c, ren.size).get(c)));
+}
+
+// Convex hull of [x, y] points (monotone chain).
+export function convexHull(points) {
+  const pts = points.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pts.length < 3) return pts;
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const p of pts) {
+    while (lo.length > 1 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop();
+    lo.push(p);
+  }
+  for (const p of pts.reverse()) {
+    while (up.length > 1 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop();
+    up.push(p);
+  }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+
+// Do two boxes [x0, y0, x1, y1] overlap?
+export const boxesOverlap = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];

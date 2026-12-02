@@ -19,18 +19,26 @@ const ALL_ROUTES = [
   { id: "audit", label: "Audit", mod: () => import("./views/audit.js") },
 ];
 
-// A page may name its routes: <html data-routes="search,graph"> shows only
-// those, in that order, and opens on the first. Other pages show every route
-// except the ones that only some pages name: "search" (the All-domains page)
-// and "translation" (a domain with a translation table).
+// The nav shows only the three main tabs, in this order. Every other route
+// stays out of the nav (HIDDEN) but still opens by deep link (#/matrix).
+const NAV_IDS = ["overview", "graph", "claims"];
+
+// A page may name its routes: <html data-routes="search,graph"> allows only
+// those. Other pages allow every route except the ones that only some pages
+// name: "search" (the All-domains page) and "translation" (a domain with a
+// translation table). Of the allowed routes, the nav shows the NAV_IDS ones;
+// a page that allows none of them (the All-domains page, data-routes="search")
+// shows its own routes, in its order, and opens on the first.
 const wanted = (document.documentElement.dataset.routes || "")
   .split(",")
   .map((x) => x.trim())
   .filter(Boolean);
-let HIDDEN = []; // tabs left out of the nav: a deep link still opens them
-let ROUTES = wanted.length
+const allowed = wanted.length
   ? wanted.map((id) => ALL_ROUTES.find((r) => r.id === id)).filter(Boolean)
   : ALL_ROUTES.filter((r) => !["search", "translation"].includes(r.id));
+const inNav = NAV_IDS.map((id) => allowed.find((r) => r.id === id)).filter(Boolean);
+let ROUTES = inNav.length ? inNav : allowed;
+let HIDDEN = allowed.filter((r) => !ROUTES.includes(r)); // a deep link still opens them
 
 const nav = document.getElementById("nav");
 const view = document.getElementById("view");
@@ -127,7 +135,7 @@ async function initDomain() {
     // A tab with no content for this domain (tools/dashboard_tabs.py) is left
     // out of the nav; a deep link to it still opens it.
     const empty = new Set((d && d.empty_tabs) || []);
-    HIDDEN = ROUTES.filter((r) => empty.has(r.id));
+    HIDDEN = [...HIDDEN, ...ROUTES.filter((r) => empty.has(r.id))];
     ROUTES = ROUTES.filter((r) => !empty.has(r.id));
   }
   const brand = document.getElementById("brand-name");
